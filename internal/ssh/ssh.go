@@ -4,8 +4,18 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+)
+
+// AskPassEnv marks the current process as the SSH_ASKPASS helper. When set to
+// "1", the binary must print AskPassValueEnv and exit instead of running its
+// normal command surface. This lets a single in-memory password be reused for
+// every SSH connection FastDeploy opens without re-prompting the operator.
+const (
+	AskPassEnv      = "FASTDEPLOY_ASKPASS"
+	AskPassValueEnv = "FASTDEPLOY_ASKPASS_VALUE"
 )
 
 type Options struct {
@@ -15,6 +25,10 @@ type Options struct {
 	IdentityFile string
 	ForwardAgent bool
 	AskPass      bool
+	// Password, when set, is supplied to ssh through an SSH_ASKPASS helper so it
+	// is reused across connections. It is held in memory only and never written
+	// to disk or logged.
+	Password string
 }
 
 type Client struct {
@@ -37,6 +51,11 @@ func (c Client) Run(ctx context.Context, remoteArgs []string, stdin []byte) ([]b
 	if len(stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
+	env, err := askPassEnv(c.Options.Password)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -48,6 +67,42 @@ func (c Client) Run(ctx context.Context, remoteArgs []string, stdin []byte) ([]b
 		return stdout.Bytes(), err
 	}
 	return stdout.Bytes(), nil
+}
+
+// askPassEnv returns the environment to run ssh with. When a password is
+// present it points SSH_ASKPASS back at this binary (in askpass mode) and forces
+// ssh to use it, so the operator is never prompted on the terminal and the same
+// password serves every connection in a flow.
+func askPassEnv(password string) ([]string, error) {
+	env := os.Environ()
+	if password == "" {
+		return env, nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("locate fastdeploy binary for password auth: %w", err)
+	}
+	filtered := env[:0:0]
+	for _, kv := range env {
+		switch {
+		case strings.HasPrefix(kv, "SSH_ASKPASS="),
+			strings.HasPrefix(kv, "SSH_ASKPASS_REQUIRE="),
+			strings.HasPrefix(kv, AskPassEnv+"="),
+			strings.HasPrefix(kv, AskPassValueEnv+"="):
+			continue
+		}
+		filtered = append(filtered, kv)
+	}
+	filtered = append(filtered,
+		"SSH_ASKPASS="+self,
+		"SSH_ASKPASS_REQUIRE=force",
+		AskPassEnv+"=1",
+		AskPassValueEnv+"="+password,
+	)
+	if os.Getenv("DISPLAY") == "" {
+		filtered = append(filtered, "DISPLAY=:0")
+	}
+	return filtered, nil
 }
 
 func BuildArgs(options Options, remoteArgs []string) ([]string, error) {
@@ -68,7 +123,7 @@ func BuildArgs(options Options, remoteArgs []string) ([]string, error) {
 	if options.ForwardAgent {
 		args = append(args, "-A")
 	}
-	if !options.AskPass {
+	if !options.AskPass && options.Password == "" {
 		args = append(args, "-o", "BatchMode=yes")
 	}
 

@@ -64,6 +64,59 @@ func TestBuildArgsAllowsAskPassSession(t *testing.T) {
 	}
 }
 
+func TestBuildArgsOmitsBatchModeWhenPasswordSet(t *testing.T) {
+	args, err := BuildArgs(Options{Host: "root@example.com", Password: "secret"}, []string{"fastdeployd", "version"})
+	if err != nil {
+		t.Fatalf("BuildArgs() error = %v", err)
+	}
+	for _, arg := range args {
+		if arg == "BatchMode=yes" {
+			t.Fatalf("BatchMode=yes should not be set when Password is provided: %#v", args)
+		}
+	}
+}
+
+func TestAskPassEnvAddsHelperWhenPasswordSet(t *testing.T) {
+	env, err := askPassEnv("hunter2")
+	if err != nil {
+		t.Fatalf("askPassEnv() error = %v", err)
+	}
+	want := map[string]bool{
+		"SSH_ASKPASS_REQUIRE=force":  false,
+		AskPassEnv + "=1":            false,
+		AskPassValueEnv + "=hunter2": false,
+	}
+	askPassSet := false
+	for _, kv := range env {
+		if _, ok := want[kv]; ok {
+			want[kv] = true
+		}
+		if len(kv) > len("SSH_ASKPASS=") && kv[:len("SSH_ASKPASS=")] == "SSH_ASKPASS=" {
+			askPassSet = true
+		}
+	}
+	for kv, seen := range want {
+		if !seen {
+			t.Fatalf("expected env to contain %q, got %#v", kv, env)
+		}
+	}
+	if !askPassSet {
+		t.Fatalf("expected SSH_ASKPASS to be set, got %#v", env)
+	}
+}
+
+func TestAskPassEnvUnchangedWithoutPassword(t *testing.T) {
+	env, err := askPassEnv("")
+	if err != nil {
+		t.Fatalf("askPassEnv() error = %v", err)
+	}
+	for _, kv := range env {
+		if len(kv) >= len(AskPassEnv) && kv[:len(AskPassEnv)] == AskPassEnv {
+			t.Fatalf("askpass env leaked without a password: %q", kv)
+		}
+	}
+}
+
 func TestShellQuoteQuotesUnsafeRemoteArgs(t *testing.T) {
 	got := shellJoin([]string{"fastdeployd", "echo", "hello world", "it's-ok"})
 	want := "fastdeployd echo 'hello world' 'it'\"'\"'s-ok'"
