@@ -28,6 +28,28 @@ func TestBuildInstallScriptDefaultsACMEEmail(t *testing.T) {
 	assertContains(t, script, "admin@example.com")
 }
 
+func TestBuildInstallScriptSudoHandling(t *testing.T) {
+	script := BuildInstallScript([]byte("agent-binary"), "ops@example.com", "")
+
+	// Root detection: sets SUDO= (empty) when running as root.
+	assertContains(t, script, `if [ "$(id -u)" -eq 0 ]; then`)
+	assertContains(t, script, "SUDO=")
+
+	// Passwordless sudo probe for non-root users.
+	assertContains(t, script, "sudo -n true")
+
+	// Clear error message when passwordless sudo is unavailable.
+	assertContains(t, script, "passwordless sudo")
+
+	// Old broken nested exec-sudo approach must be gone.
+	if strings.Contains(script, "exec sudo sh -s") {
+		t.Fatal(`script must not contain "exec sudo sh -s"`)
+	}
+
+	// Agent binary written via $SUDO tee.
+	assertContains(t, script, `| $SUDO tee "$AGENT_PATH" >/dev/null`)
+}
+
 func TestChunkBase64WrapsLines(t *testing.T) {
 	got := chunkBase64(strings.Repeat("a", 80))
 	lines := strings.Split(strings.TrimSpace(got), "\n")

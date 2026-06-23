@@ -44,6 +44,10 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 		verify := opts.SSH
 		verify.IdentityFile = opts.VerifyIdentityFile
 		verify.AskPass = false
+		// Clear any password so this second connection genuinely exercises key
+		// auth; otherwise ssh could silently fall back to the password and mask a
+		// broken authorized_keys install.
+		verify.Password = ""
 		if _, err := (ssh.Client{Options: verify}).Run(ctx, []string{"fastdeployd", "version"}, nil); err != nil {
 			return string(output), fmt.Errorf("verify key auth: %w", err)
 		}
@@ -74,6 +78,11 @@ func BuildInstallScript(agentBinary []byte, acmeEmail, setupPublicKey string) st
 		acmeEmail = "admin@example.com"
 	}
 	encoded := base64.StdEncoding.EncodeToString(agentBinary)
+	// The script is piped to "sh -s" over a non-interactive SSH session (stdin
+	// is the script body itself), so interactive sudo password prompts are
+	// impossible. We detect privilege once and set $SUDO for all privileged
+	// commands. If passwordless sudo is unavailable we fail fast with clear
+	// guidance rather than hanging on a password prompt.
 	return fmt.Sprintf(`set -eu
 
 FASTDEPLOY_ROOT=%s
@@ -82,12 +91,16 @@ AGENT_PATH=/usr/local/bin/fastdeployd
 ACME_EMAIL=%s
 SETUP_PUBLIC_KEY=%s
 
-if [ "$(id -u)" -ne 0 ]; then
-  if command -v sudo >/dev/null 2>&1; then
-    exec sudo sh -s <<'FASTDEPLOY_SUDO'
-%s
-FASTDEPLOY_SUDO
+if [ "$(id -u)" -eq 0 ]; then
+  SUDO=
+elif command -v sudo >/dev/null 2>&1; then
+  if sudo -n true 2>/dev/null; then
+    SUDO="sudo"
+  else
+    echo "FastDeploy server install needs root or passwordless sudo. Re-run as root, or configure NOPASSWD sudo for this user, then retry." >&2
+    exit 1
   fi
+else
   echo "FastDeploy server install requires root or sudo" >&2
   exit 1
 fi
@@ -113,29 +126,29 @@ case "${ID:-}" in
 esac
 
 if ! command -v docker >/dev/null 2>&1; then
-  apt-get update
-  apt-get install -y ca-certificates curl gnupg
-  install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL "https://download.docker.com/linux/${ID}/gpg" | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-  chmod a+r /etc/apt/keyrings/docker.gpg
+  $SUDO apt-get update
+  $SUDO apt-get install -y ca-certificates curl gnupg
+  $SUDO install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL "https://download.docker.com/linux/${ID}/gpg" | $SUDO gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+  $SUDO chmod a+r /etc/apt/keyrings/docker.gpg
   . /etc/os-release
-  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${ID} ${VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
-  apt-get update
-  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${ID} ${VERSION_CODENAME} stable" | $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
+  $SUDO apt-get update
+  $SUDO apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 fi
 
-docker compose version >/dev/null
+$SUDO docker compose version >/dev/null
 
-install -d -m 0755 "$FASTDEPLOY_ROOT/apps" "$FASTDEPLOY_ROOT/env" "$FASTDEPLOY_ROOT/generated" "$FASTDEPLOY_ROOT/secrets" "$FASTDEPLOY_ROOT/state" "$FASTDEPLOY_ROOT/traefik/dynamic"
-touch "$FASTDEPLOY_ROOT/traefik/acme.json"
-chmod 0600 "$FASTDEPLOY_ROOT/traefik/acme.json"
+$SUDO install -d -m 0755 "$FASTDEPLOY_ROOT/apps" "$FASTDEPLOY_ROOT/env" "$FASTDEPLOY_ROOT/generated" "$FASTDEPLOY_ROOT/secrets" "$FASTDEPLOY_ROOT/state" "$FASTDEPLOY_ROOT/traefik/dynamic"
+$SUDO touch "$FASTDEPLOY_ROOT/traefik/acme.json"
+$SUDO chmod 0600 "$FASTDEPLOY_ROOT/traefik/acme.json"
 
-docker network inspect "$PROXY_NETWORK" >/dev/null 2>&1 || docker network create "$PROXY_NETWORK" >/dev/null
+$SUDO docker network inspect "$PROXY_NETWORK" >/dev/null 2>&1 || $SUDO docker network create "$PROXY_NETWORK" >/dev/null
 
-base64 -d > "$AGENT_PATH" <<'FASTDEPLOY_AGENT'
+base64 -d <<'FASTDEPLOY_AGENT' | $SUDO tee "$AGENT_PATH" >/dev/null
 %s
 FASTDEPLOY_AGENT
-chmod 0755 "$AGENT_PATH"
+$SUDO chmod 0755 "$AGENT_PATH"
 
 if [ -n "$SETUP_PUBLIC_KEY" ]; then
   install -d -m 0700 "$HOME/.ssh"
@@ -144,7 +157,7 @@ if [ -n "$SETUP_PUBLIC_KEY" ]; then
   grep -qxF "$SETUP_PUBLIC_KEY" "$HOME/.ssh/authorized_keys" || printf '%%s\n' "$SETUP_PUBLIC_KEY" >> "$HOME/.ssh/authorized_keys"
 fi
 
-cat > "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" <<FASTDEPLOY_TRAEFIK
+$SUDO tee "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" >/dev/null <<FASTDEPLOY_TRAEFIK
 services:
   traefik:
     image: traefik:v3.4
@@ -177,10 +190,10 @@ networks:
     external: true
 FASTDEPLOY_TRAEFIK
 
-docker compose -p fastdeploy-traefik -f "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" up -d
+$SUDO docker compose -p fastdeploy-traefik -f "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" up -d
 "$AGENT_PATH" version
 echo "FastDeploy server install complete"
-`, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), shellValue(setupPublicKey), sudoScriptWithoutBinary(), chunkBase64(encoded))
+`, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), shellValue(setupPublicKey), chunkBase64(encoded))
 }
 
 func PrepareSetupKey(host, identityFile string) (string, string, error) {
@@ -222,11 +235,6 @@ func sanitizeKeyName(value string) string {
 		return "server"
 	}
 	return value
-}
-
-func sudoScriptWithoutBinary() string {
-	return `echo "Re-run fd server install directly as root or configure passwordless sudo for bootstrap." >&2
-exit 1`
 }
 
 func chunkBase64(value string) string {
