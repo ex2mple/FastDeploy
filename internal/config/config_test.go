@@ -1,0 +1,173 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLoadProjectNormalizesTargetOverrides(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: prod-vps
+    compose:
+      project: shop-production
+    env:
+      profile: production
+    routes:
+      - host: shop.example.com
+        service: web
+        port: 8080
+  staging:
+    host: prod-vps
+    source:
+      ref: develop
+    compose:
+      project: shop-staging
+      profiles:
+        - staging
+    env:
+      profile: staging
+    routes:
+      - host: staging.shop.example.com
+        service: web
+        port: 8081
+        tls:
+          enabled: false
+source:
+  type: git
+  repo: git@github.com:example/shop.git
+  ref: main
+compose:
+  project: shop
+  files:
+    - docker-compose.yml
+env:
+  profile: production
+`)
+
+	cfg, err := LoadProject(path)
+	if err != nil {
+		t.Fatalf("LoadProject() error = %v", err)
+	}
+
+	plan, err := cfg.Plan("staging")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+
+	if plan.Source.Ref != "develop" {
+		t.Fatalf("Source.Ref = %q, want develop", plan.Source.Ref)
+	}
+	if plan.Source.Auth.Method != "server_ssh_key" {
+		t.Fatalf("Source.Auth.Method = %q, want server_ssh_key", plan.Source.Auth.Method)
+	}
+	if plan.Compose.Project != "shop-staging" {
+		t.Fatalf("Compose.Project = %q, want shop-staging", plan.Compose.Project)
+	}
+	if len(plan.Compose.Profiles) != 1 || plan.Compose.Profiles[0] != "staging" {
+		t.Fatalf("Compose.Profiles = %#v, want [staging]", plan.Compose.Profiles)
+	}
+	if plan.Compose.Pull != DefaultPullPolicy {
+		t.Fatalf("Compose.Pull = %q, want %q", plan.Compose.Pull, DefaultPullPolicy)
+	}
+	if plan.Compose.Build {
+		t.Fatalf("Compose.Build = true, want false")
+	}
+	if !plan.Compose.RemoveOrphans {
+		t.Fatalf("Compose.RemoveOrphans = false, want true")
+	}
+	if plan.Env.Profile != "staging" {
+		t.Fatalf("Env.Profile = %q, want staging", plan.Env.Profile)
+	}
+	if plan.Target.AppDir != "/var/lib/fast-deploy/apps/shop/staging" {
+		t.Fatalf("Target.AppDir = %q", plan.Target.AppDir)
+	}
+	if got := plan.Routes[0].Name; got != "shop-staging-staging.shop.example.com-web-8081" {
+		t.Fatalf("route name = %q", got)
+	}
+	if plan.Routes[0].Entrypoint != "web" {
+		t.Fatalf("route entrypoint = %q, want web", plan.Routes[0].Entrypoint)
+	}
+	if plan.Routes[0].TLS.Enabled {
+		t.Fatalf("route TLS enabled = true, want false")
+	}
+}
+
+func TestLoadProjectRejectsUnknownFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: shop
+  unexpected: value
+targets:
+  production:
+    host: prod-vps
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+
+	if _, err := LoadProject(path); err == nil {
+		t.Fatalf("LoadProject() error = nil, want unknown field error")
+	}
+}
+
+func TestValidateRejectsInvalidNames(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "Shop"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/shop.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err == nil {
+		t.Fatalf("Validate() error = nil, want invalid app name")
+	}
+}
+
+func TestPlanDefaultsHTTPSAuthToNone(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "shop"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/shop.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Source.Auth.Method != "none" {
+		t.Fatalf("Source.Auth.Method = %q, want none", plan.Source.Auth.Method)
+	}
+	if plan.Env.Profile != "production" {
+		t.Fatalf("Env.Profile = %q, want production", plan.Env.Profile)
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("writeFile() error = %v", err)
+	}
+}
