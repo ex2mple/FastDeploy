@@ -1,0 +1,121 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"fastdeploy/internal/config"
+)
+
+const ProtocolVersion = 1
+
+type Request struct {
+	Protocol int          `json:"protocol"`
+	Command  string       `json:"command"`
+	Plan     *config.Plan `json:"plan,omitempty"`
+}
+
+type Response struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "version", "--version":
+			fmt.Fprintf(stdout, "fastdeployd protocol=%d\n", ProtocolVersion)
+			return 0
+		case "help", "--help", "-h":
+			printHelp(stdout)
+			return 0
+		}
+	}
+
+	req, err := DecodeRequest(stdin)
+	if err != nil {
+		writeResponse(stdout, Response{OK: false, Error: err.Error()})
+		return 1
+	}
+
+	resp := Handle(req)
+	writeResponse(stdout, resp)
+	if !resp.OK {
+		return 1
+	}
+	return 0
+}
+
+func DecodeRequest(reader io.Reader) (Request, error) {
+	var req Request
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		return Request{}, fmt.Errorf("decode request: %w", err)
+	}
+	if req.Protocol != ProtocolVersion {
+		return Request{}, fmt.Errorf("unsupported protocol %d; run fd server install to update fastdeployd", req.Protocol)
+	}
+	if req.Command == "" {
+		return Request{}, errors.New("command is required")
+	}
+	return req, nil
+}
+
+func EncodeRequest(writer io.Writer, req Request) error {
+	if req.Protocol == 0 {
+		req.Protocol = ProtocolVersion
+	}
+	encoder := json.NewEncoder(writer)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(req)
+}
+
+func Handle(req Request) Response {
+	switch req.Command {
+	case "ping":
+		return Response{OK: true, Message: "pong"}
+	case "validate-plan":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		if req.Plan.App.Name == "" || req.Plan.Target.Name == "" {
+			return Response{OK: false, Error: "plan app and target are required"}
+		}
+		return Response{OK: true, Message: "plan accepted"}
+	default:
+		return Response{OK: false, Error: fmt.Sprintf("unknown agent command %q", req.Command)}
+	}
+}
+
+func DecodeResponse(reader io.Reader) (Response, error) {
+	var resp Response
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&resp); err != nil {
+		return Response{}, fmt.Errorf("decode response: %w", err)
+	}
+	return resp, nil
+}
+
+func writeResponse(writer io.Writer, resp Response) {
+	encoder := json.NewEncoder(writer)
+	encoder.SetIndent("", "  ")
+	_ = encoder.Encode(resp)
+}
+
+func printHelp(stdout io.Writer) {
+	fmt.Fprint(stdout, `fastdeployd
+
+Usage:
+  fastdeployd version
+  fastdeployd < request.json
+
+The request body is a versioned JSON payload. The server helper is stateless and
+exits after handling one command.
+
+`)
+}
