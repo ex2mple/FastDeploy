@@ -136,6 +136,33 @@ func Handle(ctx context.Context, req Request) Response {
 			return Response{OK: false, Error: err.Error()}
 		}
 		return Response{OK: true, Message: logs}
+	case "list":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		output, err := deploy.List(ctx, *req.Plan, deploy.Options{})
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: output}
+	case "restart":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		output, err := deploy.Restart(ctx, *req.Plan, deploy.Options{})
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: output}
+	case "stop":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		output, err := deploy.Stop(ctx, *req.Plan, deploy.Options{})
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: output}
 	case "env-push":
 		if req.Env == nil {
 			return Response{OK: false, Error: "env payload is required"}

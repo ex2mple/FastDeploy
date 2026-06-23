@@ -164,6 +164,38 @@ func TestLogsUsesComposeLogsWithTail(t *testing.T) {
 	}
 }
 
+func TestRestartAndStopUseComposeStack(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	plan := testPlan(appDir)
+	runner := &fakeRunner{}
+
+	restart, err := Restart(context.Background(), plan, Options{Root: dir, Runner: runner})
+	if err != nil {
+		t.Fatalf("Restart() error = %v", err)
+	}
+	stop, err := Stop(context.Background(), plan, Options{Root: dir, Runner: runner})
+	if err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+	if restart != "restarted shop/production" || stop != "stopped shop/production" {
+		t.Fatalf("restart=%q stop=%q", restart, stop)
+	}
+
+	overridePath := filepath.Join(dir, "generated", "shop", "production", "compose.override.yml")
+	want := []string{
+		"docker compose -p shop-production -f docker-compose.yml -f " + overridePath + " restart",
+		"docker compose -p shop-production -f docker-compose.yml -f " + overridePath + " stop",
+	}
+	got := make([]string, 0, len(runner.calls))
+	for _, c := range runner.calls {
+		got = append(got, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("commands = %#v, want %#v", got, want)
+	}
+}
+
 func testPlan(appDir string) config.Plan {
 	return config.Plan{
 		App: config.App{Name: "shop"},

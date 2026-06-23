@@ -46,14 +46,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "status", "logs":
+	case "list", "status", "logs", "restart", "stop":
 		if err := runPlanCommand(args[0], args[1:], stdout); err != nil {
 			fmt.Fprintf(stderr, "fd %s: %v\n", args[0], err)
 			return 1
 		}
 		return 0
-	case "list", "restart", "stop":
-		return notImplemented(stderr, args[0])
 	case "env":
 		if err := runEnv(args[1:], stdout); err != nil {
 			fmt.Fprintf(stderr, "fd env: %v\n", err)

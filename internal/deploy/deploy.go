@@ -169,6 +169,36 @@ func Logs(ctx context.Context, plan config.Plan, opts Options, tail string) (str
 	return strings.TrimSpace(output), nil
 }
 
+func List(ctx context.Context, plan config.Plan, opts Options) (string, error) {
+	output, err := composeCommand(ctx, plan, opts, "ps")
+	if err != nil {
+		return "", fmt.Errorf("docker compose ps: %w", err)
+	}
+	return strings.TrimSpace(output), nil
+}
+
+func Restart(ctx context.Context, plan config.Plan, opts Options) (string, error) {
+	output, err := composeCommand(ctx, plan, opts, "restart")
+	if err != nil {
+		return "", fmt.Errorf("docker compose restart: %w", err)
+	}
+	if strings.TrimSpace(output) == "" {
+		return fmt.Sprintf("restarted %s/%s", plan.App.Name, plan.Target.Name), nil
+	}
+	return strings.TrimSpace(output), nil
+}
+
+func Stop(ctx context.Context, plan config.Plan, opts Options) (string, error) {
+	output, err := composeCommand(ctx, plan, opts, "stop")
+	if err != nil {
+		return "", fmt.Errorf("docker compose stop: %w", err)
+	}
+	if strings.TrimSpace(output) == "" {
+		return fmt.Sprintf("stopped %s/%s", plan.App.Name, plan.Target.Name), nil
+	}
+	return strings.TrimSpace(output), nil
+}
+
 func validatePlan(plan config.Plan) error {
 	if plan.App.Name == "" {
 		return fmt.Errorf("plan app name is required")
@@ -276,6 +306,22 @@ func composeBaseArgs(plan config.Plan, overridePath string) []string {
 		base = append(base, "-f", file)
 	}
 	return append(base, "-f", overridePath)
+}
+
+func composeCommand(ctx context.Context, plan config.Plan, opts Options, command string) (string, error) {
+	root := opts.Root
+	if root == "" {
+		root = config.DefaultServerRoot
+	}
+	if opts.Runner == nil {
+		opts.Runner = OSRunner{}
+	}
+	if err := validatePlan(plan); err != nil {
+		return "", err
+	}
+	paths := buildPaths(root, plan)
+	args := append(composeBaseArgs(plan, paths.Override), command)
+	return opts.Runner.Run(ctx, composeRoot(plan), nil, "docker", args...)
 }
 
 func composeRoot(plan config.Plan) string {
