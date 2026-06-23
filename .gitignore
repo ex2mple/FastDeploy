@@ -1,3 +1,9 @@
 .gocache/
 .gomodcache/
 .codegraph/
+
+# Built binaries
+/bin/
+/fd
+/fast-deploy
+/fastdeployd
