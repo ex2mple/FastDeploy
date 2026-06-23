@@ -94,14 +94,19 @@ func TestServerInstallRequiresHost(t *testing.T) {
 	}
 }
 
-func TestServerInstallRejectsSetupSSHKeyUntilImplemented(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := Main([]string{"server", "install", "root@example.com", "--setup-ssh-key"}, strings.NewReader(""), &stdout, &stderr)
-	if code != 1 {
-		t.Fatalf("Main() code = %d, want 1", code)
+func TestServerInstallParsesSetupSSHKey(t *testing.T) {
+	host, options, agentBinary, acmeEmail, setupSSHKey, err := parseServerInstallArgs([]string{
+		"root@example.com",
+		"--setup-ssh-key",
+		"--identity-file", "/tmp/id_ed25519",
+		"--agent-binary", "/tmp/fastdeployd",
+		"--acme-email", "ops@example.com",
+	})
+	if err != nil {
+		t.Fatalf("parseServerInstallArgs() error = %v", err)
 	}
-	if !strings.Contains(stderr.String(), "--setup-ssh-key is not implemented yet") {
-		t.Fatalf("stderr = %q", stderr.String())
+	if host != "root@example.com" || !setupSSHKey || options.IdentityFile != "/tmp/id_ed25519" || agentBinary != "/tmp/fastdeployd" || acmeEmail != "ops@example.com" {
+		t.Fatalf("parsed host=%q options=%#v agent=%q email=%q setup=%v", host, options, agentBinary, acmeEmail, setupSSHKey)
 	}
 }
 

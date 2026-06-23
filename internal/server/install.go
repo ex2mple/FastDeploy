@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"fastdeploy/internal/config"
@@ -13,9 +15,11 @@ import (
 )
 
 type InstallOptions struct {
-	SSH         ssh.Options
-	AgentBinary string
-	ACMEEmail   string
+	SSH                ssh.Options
+	AgentBinary        string
+	ACMEEmail          string
+	SetupPublicKey     string
+	VerifyIdentityFile string
 }
 
 func Install(ctx context.Context, opts InstallOptions) (string, error) {
@@ -31,10 +35,18 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	script := BuildInstallScript(binary, opts.ACMEEmail)
+	script := BuildInstallScript(binary, opts.ACMEEmail, opts.SetupPublicKey)
 	output, err := (ssh.Client{Options: opts.SSH}).Run(ctx, []string{"sh", "-s"}, []byte(script))
 	if err != nil {
 		return string(output), err
+	}
+	if opts.VerifyIdentityFile != "" {
+		verify := opts.SSH
+		verify.IdentityFile = opts.VerifyIdentityFile
+		verify.AskPass = false
+		if _, err := (ssh.Client{Options: verify}).Run(ctx, []string{"fastdeployd", "version"}, nil); err != nil {
+			return string(output), fmt.Errorf("verify key auth: %w", err)
+		}
 	}
 	return string(output), nil
 }
@@ -57,7 +69,7 @@ func ResolveAgentBinary() (string, error) {
 	return "", fmt.Errorf("fastdeployd binary not found next to %s; pass --agent-binary", exe)
 }
 
-func BuildInstallScript(agentBinary []byte, acmeEmail string) string {
+func BuildInstallScript(agentBinary []byte, acmeEmail, setupPublicKey string) string {
 	if acmeEmail == "" {
 		acmeEmail = "admin@example.com"
 	}
@@ -68,6 +80,7 @@ FASTDEPLOY_ROOT=%s
 PROXY_NETWORK=%s
 AGENT_PATH=/usr/local/bin/fastdeployd
 ACME_EMAIL=%s
+SETUP_PUBLIC_KEY=%s
 
 if [ "$(id -u)" -ne 0 ]; then
   if command -v sudo >/dev/null 2>&1; then
@@ -124,6 +137,13 @@ base64 -d > "$AGENT_PATH" <<'FASTDEPLOY_AGENT'
 FASTDEPLOY_AGENT
 chmod 0755 "$AGENT_PATH"
 
+if [ -n "$SETUP_PUBLIC_KEY" ]; then
+  install -d -m 0700 "$HOME/.ssh"
+  touch "$HOME/.ssh/authorized_keys"
+  chmod 0600 "$HOME/.ssh/authorized_keys"
+  grep -qxF "$SETUP_PUBLIC_KEY" "$HOME/.ssh/authorized_keys" || printf '%%s\n' "$SETUP_PUBLIC_KEY" >> "$HOME/.ssh/authorized_keys"
+fi
+
 cat > "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" <<FASTDEPLOY_TRAEFIK
 services:
   traefik:
@@ -160,7 +180,48 @@ FASTDEPLOY_TRAEFIK
 docker compose -p fastdeploy-traefik -f "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" up -d
 "$AGENT_PATH" version
 echo "FastDeploy server install complete"
-`, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), sudoScriptWithoutBinary(), chunkBase64(encoded))
+`, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), shellValue(setupPublicKey), sudoScriptWithoutBinary(), chunkBase64(encoded))
+}
+
+func PrepareSetupKey(host, identityFile string) (string, string, error) {
+	if identityFile == "" {
+		generated, err := managedKeyPath(host)
+		if err != nil {
+			return "", "", err
+		}
+		identityFile = generated
+		if _, err := os.Stat(identityFile); os.IsNotExist(err) {
+			if err := os.MkdirAll(filepath.Dir(identityFile), 0o700); err != nil {
+				return "", "", err
+			}
+			if err := exec.Command("ssh-keygen", "-t", "ed25519", "-N", "", "-C", "fastdeploy-"+sanitizeKeyName(host), "-f", identityFile).Run(); err != nil {
+				return "", "", fmt.Errorf("generate managed SSH key: %w", err)
+			}
+		}
+	}
+	publicKey, err := os.ReadFile(identityFile + ".pub")
+	if err != nil {
+		return "", "", fmt.Errorf("read public key %s.pub: %w", identityFile, err)
+	}
+	return identityFile, strings.TrimSpace(string(publicKey)), nil
+}
+
+func managedKeyPath(host string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".fast-deploy", "keys", sanitizeKeyName(host)+"_ed25519"), nil
+}
+
+func sanitizeKeyName(value string) string {
+	re := regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	value = re.ReplaceAllString(value, "_")
+	value = strings.Trim(value, "._-")
+	if value == "" {
+		return "server"
+	}
+	return value
 }
 
 func sudoScriptWithoutBinary() string {

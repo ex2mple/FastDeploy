@@ -85,15 +85,30 @@ func runServer(args []string, stdout io.Writer) error {
 
 	switch args[0] {
 	case "install", "init":
-		host, options, agentBinary, acmeEmail, err := parseServerInstallArgs(args[1:])
+		host, options, agentBinary, acmeEmail, setupSSHKey, err := parseServerInstallArgs(args[1:])
 		if err != nil {
 			return err
 		}
 		options.Host = host
+		setupPublicKey := ""
+		verifyIdentityFile := ""
+		if setupSSHKey {
+			identityFile, publicKey, err := fdserver.PrepareSetupKey(host, options.IdentityFile)
+			if err != nil {
+				return err
+			}
+			setupPublicKey = publicKey
+			verifyIdentityFile = identityFile
+			if options.IdentityFile == "" {
+				options.IdentityFile = identityFile
+			}
+		}
 		output, err := fdserver.Install(context.Background(), fdserver.InstallOptions{
-			SSH:         options,
-			AgentBinary: agentBinary,
-			ACMEEmail:   acmeEmail,
+			SSH:                options,
+			AgentBinary:        agentBinary,
+			ACMEEmail:          acmeEmail,
+			SetupPublicKey:     setupPublicKey,
+			VerifyIdentityFile: verifyIdentityFile,
 		})
 		if output != "" {
 			fmt.Fprint(stdout, output)
@@ -229,37 +244,38 @@ func parseServerGitArgs(args []string, repoAllowed bool) (string, ssh.Options, a
 	return host, options, git, nil
 }
 
-func parseServerInstallArgs(args []string) (string, ssh.Options, string, string, error) {
+func parseServerInstallArgs(args []string) (string, ssh.Options, string, string, bool, error) {
 	if len(args) == 0 {
-		return "", ssh.Options{}, "", "", fmt.Errorf("usage: fd server install <host> [--agent-binary <path>] [--acme-email <email>]")
+		return "", ssh.Options{}, "", "", false, fmt.Errorf("usage: fd server install <host> [--agent-binary <path>] [--acme-email <email>]")
 	}
 	host := ""
 	options := ssh.Options{}
 	agentBinary := ""
 	acmeEmail := ""
+	setupSSHKey := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch arg {
 		case "--identity-file":
 			i++
 			if i >= len(args) {
-				return "", ssh.Options{}, "", "", fmt.Errorf("--identity-file requires a path")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("--identity-file requires a path")
 			}
 			options.IdentityFile = args[i]
 		case "--ssh-user":
 			i++
 			if i >= len(args) {
-				return "", ssh.Options{}, "", "", fmt.Errorf("--ssh-user requires a user")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("--ssh-user requires a user")
 			}
 			options.User = args[i]
 		case "--ssh-port":
 			i++
 			if i >= len(args) {
-				return "", ssh.Options{}, "", "", fmt.Errorf("--ssh-port requires a port")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("--ssh-port requires a port")
 			}
 			port, err := strconv.Atoi(args[i])
 			if err != nil || port < 1 || port > 65535 {
-				return "", ssh.Options{}, "", "", fmt.Errorf("--ssh-port must be between 1 and 65535")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("--ssh-port must be between 1 and 65535")
 			}
 			options.Port = port
 		case "--ask-pass":
@@ -267,35 +283,35 @@ func parseServerInstallArgs(args []string) (string, ssh.Options, string, string,
 		case "--agent-binary":
 			i++
 			if i >= len(args) {
-				return "", ssh.Options{}, "", "", fmt.Errorf("--agent-binary requires a path")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("--agent-binary requires a path")
 			}
 			agentBinary = args[i]
 		case "--acme-email":
 			i++
 			if i >= len(args) {
-				return "", ssh.Options{}, "", "", fmt.Errorf("--acme-email requires an email address")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("--acme-email requires an email address")
 			}
 			acmeEmail = args[i]
 		case "--setup-ssh-key":
-			return "", ssh.Options{}, "", "", fmt.Errorf("--setup-ssh-key is not implemented yet")
+			setupSSHKey = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				return "", ssh.Options{}, "", "", fmt.Errorf("unknown option %q", arg)
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("unknown option %q", arg)
 			}
 			if host != "" {
-				return "", ssh.Options{}, "", "", fmt.Errorf("expected one host")
+				return "", ssh.Options{}, "", "", false, fmt.Errorf("expected one host")
 			}
 			host = arg
 		}
 	}
 	if host == "" {
-		return "", ssh.Options{}, "", "", fmt.Errorf("host is required")
+		return "", ssh.Options{}, "", "", false, fmt.Errorf("host is required")
 	}
-	return host, options, agentBinary, acmeEmail, nil
+	return host, options, agentBinary, acmeEmail, setupSSHKey, nil
 }
 
 func parseServerInfoArgs(args []string) (string, ssh.Options, error) {
-	host, options, _, _, err := parseServerInstallArgs(args)
+	host, options, _, _, _, err := parseServerInstallArgs(args)
 	return host, options, err
 }
 
