@@ -11,6 +11,7 @@ import (
 	"fastdeploy/internal/config"
 	"fastdeploy/internal/deploy"
 	"fastdeploy/internal/envstore"
+	"fastdeploy/internal/gitkey"
 )
 
 const ProtocolVersion = 1
@@ -20,6 +21,7 @@ type Request struct {
 	Command  string       `json:"command"`
 	Plan     *config.Plan `json:"plan,omitempty"`
 	Env      *EnvRequest  `json:"env,omitempty"`
+	Git      *GitRequest  `json:"git,omitempty"`
 }
 
 type Response struct {
@@ -34,6 +36,11 @@ type EnvRequest struct {
 	Content string `json:"content,omitempty"`
 	Key     string `json:"key,omitempty"`
 	Value   string `json:"value,omitempty"`
+}
+
+type GitRequest struct {
+	App  string `json:"app"`
+	Repo string `json:"repo,omitempty"`
 }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -157,6 +164,32 @@ func Handle(ctx context.Context, req Request) Response {
 			return Response{OK: false, Error: err.Error()}
 		}
 		return Response{OK: true, Message: fmt.Sprintf("set secret %s in env profile %s/%s", req.Env.Key, req.Env.App, req.Env.Profile)}
+	case "git-key-create":
+		if req.Git == nil {
+			return Response{OK: false, Error: "git payload is required"}
+		}
+		publicKey, err := (gitkey.Store{}).Create(ctx, req.Git.App)
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: strings.TrimSpace(publicKey)}
+	case "git-key-show":
+		if req.Git == nil {
+			return Response{OK: false, Error: "git payload is required"}
+		}
+		publicKey, err := (gitkey.Store{}).Show(req.Git.App)
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: strings.TrimSpace(publicKey)}
+	case "git-test":
+		if req.Git == nil {
+			return Response{OK: false, Error: "git payload is required"}
+		}
+		if err := (gitkey.Store{}).Test(ctx, req.Git.App, req.Git.Repo); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: fmt.Sprintf("git access OK for %s", req.Git.App)}
 	default:
 		return Response{OK: false, Error: fmt.Sprintf("unknown agent command %q", req.Command)}
 	}

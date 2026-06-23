@@ -105,6 +105,40 @@ func TestServerInstallRejectsSetupSSHKeyUntilImplemented(t *testing.T) {
 	}
 }
 
+func TestServerGitKeyRequiresApp(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "git-key", "show", "root@example.com"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Main() code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "--app is required") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestServerGitTestRequiresRepoWithoutProjectConfig(t *testing.T) {
+	dir := t.TempDir()
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd() error = %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("Chdir() error = %v", err)
+	}
+	defer func() {
+		_ = os.Chdir(oldWD)
+	}()
+
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "git-test", "root@example.com", "--app", "shop"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Main() code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "--repo is required") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {

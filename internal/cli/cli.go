@@ -115,9 +115,120 @@ func runServer(args []string, stdout io.Writer) error {
 			fmt.Fprint(stdout, string(output))
 		}
 		return err
+	case "git-key":
+		return runServerGitKey(args[1:], stdout)
+	case "git-test":
+		return runServerGitTest(args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown server subcommand %q", args[0])
 	}
+}
+
+func runServerGitKey(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: fd server git-key <create|show> <host-or-server> --app <app>")
+	}
+	command := args[0]
+	if command != "create" && command != "show" {
+		return fmt.Errorf("unknown git-key subcommand %q", command)
+	}
+	host, options, git, err := parseServerGitArgs(args[1:], false)
+	if err != nil {
+		return err
+	}
+	options.Host = host
+	agentCommand := "git-key-" + command
+	return invokeAgent(stdout, options, agent.Request{Command: agentCommand, Git: &git})
+}
+
+func runServerGitTest(args []string, stdout io.Writer) error {
+	host, options, git, err := parseServerGitArgs(args, true)
+	if err != nil {
+		return err
+	}
+	options.Host = host
+	return invokeAgent(stdout, options, agent.Request{Command: "git-test", Git: &git})
+}
+
+func parseServerGitArgs(args []string, repoAllowed bool) (string, ssh.Options, agent.GitRequest, error) {
+	if len(args) == 0 {
+		return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("host is required")
+	}
+	host := ""
+	options := ssh.Options{}
+	git := agent.GitRequest{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--identity-file":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--identity-file requires a path")
+			}
+			options.IdentityFile = args[i]
+		case "--ssh-user":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--ssh-user requires a user")
+			}
+			options.User = args[i]
+		case "--ssh-port":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--ssh-port requires a port")
+			}
+			port, err := strconv.Atoi(args[i])
+			if err != nil || port < 1 || port > 65535 {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--ssh-port must be between 1 and 65535")
+			}
+			options.Port = port
+		case "--ask-pass":
+			options.AskPass = true
+		case "--app":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--app requires an app name")
+			}
+			git.App = args[i]
+		case "--repo":
+			if !repoAllowed {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--repo is not valid for this command")
+			}
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--repo requires a Git URL")
+			}
+			git.Repo = args[i]
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("unknown option %q", arg)
+			}
+			if host != "" {
+				return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("expected one host")
+			}
+			host = arg
+		}
+	}
+	if host == "" {
+		return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("host is required")
+	}
+	if git.App == "" || (repoAllowed && git.Repo == "") {
+		if cfg, err := config.LoadProject("fast-deploy.yaml"); err == nil {
+			if git.App == "" {
+				git.App = cfg.App.Name
+			}
+			if repoAllowed && git.Repo == "" {
+				git.Repo = cfg.Source.Repo
+			}
+		}
+	}
+	if git.App == "" {
+		return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--app is required")
+	}
+	if repoAllowed && git.Repo == "" {
+		return "", ssh.Options{}, agent.GitRequest{}, fmt.Errorf("--repo is required when fast-deploy.yaml is not available")
+	}
+	return host, options, git, nil
 }
 
 func parseServerInstallArgs(args []string) (string, ssh.Options, string, string, error) {

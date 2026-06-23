@@ -68,3 +68,10 @@ func TestMainPing(t *testing.T) {
 		t.Fatalf("response = %#v", resp)
 	}
 }
+
+func TestHandleGitKeyRequiresPayload(t *testing.T) {
+	resp := Handle(context.Background(), Request{Protocol: ProtocolVersion, Command: "git-key-show"})
+	if resp.OK || resp.Error != "git payload is required" {
+		t.Fatalf("response = %#v", resp)
+	}
+}
