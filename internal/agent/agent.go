@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"fastdeploy/internal/config"
 	"fastdeploy/internal/deploy"
+	"fastdeploy/internal/envstore"
 )
 
 const ProtocolVersion = 1
@@ -17,12 +19,21 @@ type Request struct {
 	Protocol int          `json:"protocol"`
 	Command  string       `json:"command"`
 	Plan     *config.Plan `json:"plan,omitempty"`
+	Env      *EnvRequest  `json:"env,omitempty"`
 }
 
 type Response struct {
 	OK      bool   `json:"ok"`
 	Error   string `json:"error,omitempty"`
 	Message string `json:"message,omitempty"`
+}
+
+type EnvRequest struct {
+	App     string `json:"app"`
+	Profile string `json:"profile"`
+	Content string `json:"content,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Value   string `json:"value,omitempty"`
 }
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -100,6 +111,34 @@ func Handle(ctx context.Context, req Request) Response {
 			OK:      true,
 			Message: fmt.Sprintf("deployed %s/%s as Compose project %s", summary.App, summary.Target, summary.Project),
 		}
+	case "env-push":
+		if req.Env == nil {
+			return Response{OK: false, Error: "env payload is required"}
+		}
+		if err := (envstore.Store{}).Push(req.Env.App, req.Env.Profile, []byte(req.Env.Content)); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: fmt.Sprintf("pushed env profile %s/%s", req.Env.App, req.Env.Profile)}
+	case "env-list":
+		if req.Env == nil {
+			return Response{OK: false, Error: "env payload is required"}
+		}
+		keys, err := (envstore.Store{}).List(req.Env.App, req.Env.Profile)
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		if len(keys) == 0 {
+			return Response{OK: true, Message: "no env values set"}
+		}
+		return Response{OK: true, Message: strings.Join(keys, "\n")}
+	case "secret-set":
+		if req.Env == nil {
+			return Response{OK: false, Error: "env payload is required"}
+		}
+		if err := (envstore.Store{}).SetSecret(req.Env.App, req.Env.Profile, req.Env.Key, req.Env.Value); err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: fmt.Sprintf("set secret %s in env profile %s/%s", req.Env.Key, req.Env.App, req.Env.Profile)}
 	default:
 		return Response{OK: false, Error: fmt.Sprintf("unknown agent command %q", req.Command)}
 	}

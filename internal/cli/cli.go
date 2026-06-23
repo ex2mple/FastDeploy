@@ -48,9 +48,17 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "list", "status", "logs", "restart", "stop":
 		return notImplemented(stderr, args[0])
 	case "env":
-		return notImplemented(stderr, "env")
+		if err := runEnv(args[1:], stdout); err != nil {
+			fmt.Fprintf(stderr, "fd env: %v\n", err)
+			return 1
+		}
+		return 0
 	case "secret":
-		return notImplemented(stderr, "secret")
+		if err := runSecret(args[1:], stdin, stdout); err != nil {
+			fmt.Fprintf(stderr, "fd secret: %v\n", err)
+			return 1
+		}
+		return 0
 	case "server":
 		if len(args) > 1 && args[1] == "help" {
 			printServerHelp(stdout)
@@ -132,8 +140,97 @@ func runDeploy(args []string, stdout io.Writer) error {
 		options.ForwardAgent = true
 	}
 
+	return invokeAgent(stdout, options, agent.Request{Command: "deploy", Plan: &plan})
+}
+
+func runEnv(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return fmt.Errorf("expected subcommand push or list")
+	}
+	switch args[0] {
+	case "push":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: fd env push <target> <file>")
+		}
+		plan, options, err := planForTarget(args[1])
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(args[2])
+		if err != nil {
+			return err
+		}
+		return invokeAgent(stdout, options, agent.Request{
+			Command: "env-push",
+			Env: &agent.EnvRequest{
+				App:     plan.App.Name,
+				Profile: plan.Env.Profile,
+				Content: string(data),
+			},
+		})
+	case "list":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: fd env list <target>")
+		}
+		plan, options, err := planForTarget(args[1])
+		if err != nil {
+			return err
+		}
+		return invokeAgent(stdout, options, agent.Request{
+			Command: "env-list",
+			Env: &agent.EnvRequest{
+				App:     plan.App.Name,
+				Profile: plan.Env.Profile,
+			},
+		})
+	default:
+		return fmt.Errorf("unknown env subcommand %q", args[0])
+	}
+}
+
+func runSecret(args []string, stdin io.Reader, stdout io.Writer) error {
+	if len(args) != 3 || args[0] != "set" {
+		return fmt.Errorf("usage: fd secret set <target> <key>")
+	}
+	plan, options, err := planForTarget(args[1])
+	if err != nil {
+		return err
+	}
+	reader := bufio.NewReader(stdin)
+	value, err := prompt(reader, stdout, "Value for "+args[2])
+	if err != nil {
+		return err
+	}
+	return invokeAgent(stdout, options, agent.Request{
+		Command: "secret-set",
+		Env: &agent.EnvRequest{
+			App:     plan.App.Name,
+			Profile: plan.Env.Profile,
+			Key:     args[2],
+			Value:   value,
+		},
+	})
+}
+
+func planForTarget(targetName string) (config.Plan, ssh.Options, error) {
+	cfg, err := config.LoadProject("fast-deploy.yaml")
+	if err != nil {
+		return config.Plan{}, ssh.Options{}, err
+	}
+	plan, err := cfg.Plan(targetName)
+	if err != nil {
+		return config.Plan{}, ssh.Options{}, err
+	}
+	return plan, ssh.Options{
+		Host: plan.Target.Host,
+		User: plan.Target.User,
+		Port: plan.Target.Port,
+	}, nil
+}
+
+func invokeAgent(stdout io.Writer, options ssh.Options, req agent.Request) error {
 	var request bytes.Buffer
-	if err := agent.EncodeRequest(&request, agent.Request{Command: "deploy", Plan: &plan}); err != nil {
+	if err := agent.EncodeRequest(&request, req); err != nil {
 		return err
 	}
 
