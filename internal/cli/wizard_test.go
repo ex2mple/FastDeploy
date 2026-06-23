@@ -1,0 +1,217 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"fastdeploy/internal/ssh"
+)
+
+func TestAskPassHelperPrintsPasswordAndExits(t *testing.T) {
+	t.Setenv(ssh.AskPassEnv, "1")
+	t.Setenv(ssh.AskPassValueEnv, "s3cr3t")
+
+	var stdout, stderr bytes.Buffer
+	// ssh invokes the helper with the prompt text as an argument; it must be
+	// ignored and the password printed regardless.
+	code := Main([]string{"Password for root@host:"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "s3cr3t" {
+		t.Fatalf("stdout = %q, want the password", stdout.String())
+	}
+}
+
+func TestEnsurePasswordPromptsOnce(t *testing.T) {
+	calls := 0
+	restore := readPassword
+	readPassword = func(string) (string, error) {
+		calls++
+		return "from-prompt", nil
+	}
+	defer func() { readPassword = restore }()
+
+	options := ssh.Options{Host: "vps", AskPass: true}
+	if err := ensurePassword(&options); err != nil {
+		t.Fatalf("ensurePassword() error = %v", err)
+	}
+	if err := ensurePassword(&options); err != nil {
+		t.Fatalf("ensurePassword() second call error = %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("readPassword called %d times, want 1 (password must be reused)", calls)
+	}
+	if options.Password != "from-prompt" {
+		t.Fatalf("options.Password = %q, want from-prompt", options.Password)
+	}
+}
+
+func TestEnsurePasswordNoopWithoutAskPass(t *testing.T) {
+	readPassword = func(string) (string, error) {
+		t.Fatalf("readPassword must not be called when AskPass is false")
+		return "", nil
+	}
+	defer func() {
+		readPassword = func(label string) (string, error) { return "", nil }
+	}()
+	options := ssh.Options{Host: "vps"}
+	if err := ensurePassword(&options); err != nil {
+		t.Fatalf("ensurePassword() error = %v", err)
+	}
+	if options.Password != "" {
+		t.Fatalf("options.Password = %q, want empty", options.Password)
+	}
+}
+
+func TestServerInitWizardPasswordAndPublicRepo(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+	writeFile(t, filepath.Join(dir, "fast-deploy.yaml"), `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: my-vps
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+	chdir(t, dir)
+
+	// Capture what the wizard would install instead of opening SSH.
+	var captured ssh.Options
+	var capturedSetupKey bool
+	var capturedACME string
+	restoreInstall := runInstall
+	runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool) (string, error) {
+		captured = options
+		capturedSetupKey = setupSSHKey
+		capturedACME = acmeEmail
+		return "FastDeploy server install complete\n", nil
+	}
+	defer func() { runInstall = restoreInstall }()
+
+	restorePass := readPassword
+	readPassword = func(string) (string, error) { return "vps-pass", nil }
+	defer func() { readPassword = restorePass }()
+
+	// Answers: SSH user (blank), SSH port (blank), use password? (y),
+	// install ssh key? (blank -> default yes since password auth), ACME email
+	// (blank), repo private? (blank -> default no for https repo).
+	stdin := strings.NewReader(strings.Join([]string{"", "", "y", "", "", ""}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "init", "my-vps"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+
+	if captured.Host != "my-vps" {
+		t.Fatalf("install host = %q, want my-vps", captured.Host)
+	}
+	if !captured.AskPass || captured.Password != "vps-pass" {
+		t.Fatalf("install options = %#v, want password auth with vps-pass", captured)
+	}
+	if !capturedSetupKey {
+		t.Fatalf("setup ssh key should default to yes after password auth")
+	}
+	if capturedACME != "" {
+		t.Fatalf("acme email = %q, want empty", capturedACME)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Target \"production\" is configured for this server.") {
+		t.Fatalf("stdout missing target match: %q", out)
+	}
+	if !strings.Contains(out, "Public repository: no deploy key needed.") {
+		t.Fatalf("stdout missing public-repo branch: %q", out)
+	}
+	if !strings.Contains(out, "fd deploy production") {
+		t.Fatalf("stdout missing next command: %q", out)
+	}
+}
+
+func TestServerInitWizardNoProjectPrintsInitHint(t *testing.T) {
+	chdir(t, t.TempDir())
+
+	restoreInstall := runInstall
+	runInstall = func(ssh.Options, string, string, bool) (string, error) {
+		return "", nil
+	}
+	defer func() { runInstall = restoreInstall }()
+
+	// host (blank-not-allowed handled by prompt), so provide as arg.
+	// Answers: ssh user, port, use password? (n), install key? (n), acme email.
+	stdin := strings.NewReader(strings.Join([]string{"", "", "n", "n", ""}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "init", "fresh-host"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "fd init") {
+		t.Fatalf("stdout missing init hint: %q", stdout.String())
+	}
+}
+
+func TestParseSSHFlagsSplitsOptionsAndTarget(t *testing.T) {
+	options, positionals, err := parseSSHFlags([]string{
+		"production", "--ssh-user", "deploy", "--ssh-port", "2222",
+		"--identity-file", "/tmp/key", "--ask-pass", "--forward-agent",
+	})
+	if err != nil {
+		t.Fatalf("parseSSHFlags() error = %v", err)
+	}
+	if len(positionals) != 1 || positionals[0] != "production" {
+		t.Fatalf("positionals = %#v, want [production]", positionals)
+	}
+	if options.User != "deploy" || options.Port != 2222 || options.IdentityFile != "/tmp/key" || !options.AskPass || !options.ForwardAgent {
+		t.Fatalf("options = %#v", options)
+	}
+}
+
+func TestPlanCommandAcceptsSSHFlags(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+	writeFile(t, filepath.Join(dir, "fast-deploy.yaml"), `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: my-vps
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+	chdir(t, dir)
+
+	// status with SSH flags must get PAST argument parsing (it will then fail at
+	// the SSH connection, which is fine) and never report a usage error.
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"status", "production", "--ssh-user", "deploy"}, strings.NewReader(""), &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit (no live server)")
+	}
+	if strings.Contains(stderr.String(), "usage: fd status") {
+		t.Fatalf("status rejected SSH flags as a usage error: %q", stderr.String())
+	}
+}
+
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd() error = %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("Chdir() error = %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+}
