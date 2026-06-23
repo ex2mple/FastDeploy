@@ -123,6 +123,74 @@ compose:
 	}
 }
 
+func TestLoadProjectRejectsMissingComposeFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: prod-vps
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+
+	_, err := LoadProject(path)
+	if err == nil {
+		t.Fatalf("LoadProject() error = nil, want missing compose file error")
+	}
+	if got := err.Error(); got != `target production compose file "docker-compose.yml" does not exist` {
+		t.Fatalf("LoadProject() error = %q", got)
+	}
+}
+
+func TestLoadProjectChecksTargetComposeFilesInsideSubdir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "deploy"), 0o755); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+	writeFile(t, filepath.Join(dir, "deploy", "compose.prod.yml"), "services:\n  web:\n    image: nginx\n")
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: prod-vps
+    source:
+      subdir: deploy
+    compose:
+      files:
+        - compose.prod.yml
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+
+	cfg, err := LoadProject(path)
+	if err != nil {
+		t.Fatalf("LoadProject() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Source.Subdir != "deploy" {
+		t.Fatalf("Source.Subdir = %q, want deploy", plan.Source.Subdir)
+	}
+	if len(plan.Compose.Files) != 1 || plan.Compose.Files[0] != "compose.prod.yml" {
+		t.Fatalf("Compose.Files = %#v", plan.Compose.Files)
+	}
+}
+
 func TestValidateRejectsInvalidNames(t *testing.T) {
 	cfg := Config{
 		Version: "1",

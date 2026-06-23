@@ -181,6 +181,9 @@ func LoadProject(path string) (*Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	if err := cfg.validateLocalComposeFiles(); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 
@@ -340,6 +343,44 @@ func (c *Config) TargetNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+func (c *Config) validateLocalComposeFiles() error {
+	if c.baseDir == "" {
+		return nil
+	}
+
+	for _, targetName := range c.TargetNames() {
+		plan, err := c.Plan(targetName)
+		if err != nil {
+			return err
+		}
+		root := c.baseDir
+		if plan.Source.Subdir != "" {
+			root = filepath.Join(root, plan.Source.Subdir)
+		}
+		for _, file := range plan.Compose.Files {
+			if filepath.IsAbs(file) {
+				return fmt.Errorf("target %s compose file %q must be relative", targetName, file)
+			}
+			clean := filepath.Clean(file)
+			if clean == "." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean == ".." {
+				return fmt.Errorf("target %s compose file %q must stay inside the project", targetName, file)
+			}
+			path := filepath.Join(root, clean)
+			info, err := os.Stat(path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return fmt.Errorf("target %s compose file %q does not exist", targetName, filepath.Join(plan.Source.Subdir, clean))
+				}
+				return err
+			}
+			if info.IsDir() {
+				return fmt.Errorf("target %s compose file %q is a directory", targetName, filepath.Join(plan.Source.Subdir, clean))
+			}
+		}
+	}
+	return nil
 }
 
 func validateSource(source Source, path string) error {
