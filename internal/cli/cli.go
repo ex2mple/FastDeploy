@@ -14,6 +14,7 @@ import (
 
 	"fastdeploy/internal/agent"
 	"fastdeploy/internal/config"
+	fdserver "fastdeploy/internal/server"
 	"fastdeploy/internal/ssh"
 )
 
@@ -66,16 +67,127 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "server":
-		if len(args) > 1 && args[1] == "help" {
-			printServerHelp(stdout)
-			return 0
+		if err := runServer(args[1:], stdout); err != nil {
+			fmt.Fprintf(stderr, "fd server: %v\n", err)
+			return 1
 		}
-		return notImplemented(stderr, "server")
+		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n\n", args[0])
 		printHelp(stderr)
 		return 2
 	}
+}
+
+func runServer(args []string, stdout io.Writer) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		printServerHelp(stdout)
+		return nil
+	}
+
+	switch args[0] {
+	case "install", "init":
+		host, options, agentBinary, acmeEmail, err := parseServerInstallArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		options.Host = host
+		output, err := fdserver.Install(context.Background(), fdserver.InstallOptions{
+			SSH:         options,
+			AgentBinary: agentBinary,
+			ACMEEmail:   acmeEmail,
+		})
+		if output != "" {
+			fmt.Fprint(stdout, output)
+			if !strings.HasSuffix(output, "\n") {
+				fmt.Fprintln(stdout)
+			}
+		}
+		return err
+	case "info":
+		host, options, err := parseServerInfoArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		options.Host = host
+		output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"sh", "-lc", "fastdeployd version && docker compose -p fastdeploy-traefik -f /var/lib/fast-deploy/traefik/docker-compose.yml ps"}, nil)
+		if output != nil {
+			fmt.Fprint(stdout, string(output))
+		}
+		return err
+	default:
+		return fmt.Errorf("unknown server subcommand %q", args[0])
+	}
+}
+
+func parseServerInstallArgs(args []string) (string, ssh.Options, string, string, error) {
+	if len(args) == 0 {
+		return "", ssh.Options{}, "", "", fmt.Errorf("usage: fd server install <host> [--agent-binary <path>] [--acme-email <email>]")
+	}
+	host := ""
+	options := ssh.Options{}
+	agentBinary := ""
+	acmeEmail := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--identity-file":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, "", "", fmt.Errorf("--identity-file requires a path")
+			}
+			options.IdentityFile = args[i]
+		case "--ssh-user":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, "", "", fmt.Errorf("--ssh-user requires a user")
+			}
+			options.User = args[i]
+		case "--ssh-port":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, "", "", fmt.Errorf("--ssh-port requires a port")
+			}
+			port, err := strconv.Atoi(args[i])
+			if err != nil || port < 1 || port > 65535 {
+				return "", ssh.Options{}, "", "", fmt.Errorf("--ssh-port must be between 1 and 65535")
+			}
+			options.Port = port
+		case "--ask-pass":
+			options.AskPass = true
+		case "--agent-binary":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, "", "", fmt.Errorf("--agent-binary requires a path")
+			}
+			agentBinary = args[i]
+		case "--acme-email":
+			i++
+			if i >= len(args) {
+				return "", ssh.Options{}, "", "", fmt.Errorf("--acme-email requires an email address")
+			}
+			acmeEmail = args[i]
+		case "--setup-ssh-key":
+			return "", ssh.Options{}, "", "", fmt.Errorf("--setup-ssh-key is not implemented yet")
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return "", ssh.Options{}, "", "", fmt.Errorf("unknown option %q", arg)
+			}
+			if host != "" {
+				return "", ssh.Options{}, "", "", fmt.Errorf("expected one host")
+			}
+			host = arg
+		}
+	}
+	if host == "" {
+		return "", ssh.Options{}, "", "", fmt.Errorf("host is required")
+	}
+	return host, options, agentBinary, acmeEmail, nil
+}
+
+func parseServerInfoArgs(args []string) (string, ssh.Options, error) {
+	host, options, _, _, err := parseServerInstallArgs(args)
+	return host, options, err
 }
 
 func runDeploy(args []string, stdout io.Writer) error {

@@ -83,6 +83,28 @@ compose:
 	}
 }
 
+func TestServerInstallRequiresHost(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "install"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Main() code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "usage: fd server install") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestServerInstallRejectsSetupSSHKeyUntilImplemented(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "install", "root@example.com", "--setup-ssh-key"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("Main() code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "--setup-ssh-key is not implemented yet") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
