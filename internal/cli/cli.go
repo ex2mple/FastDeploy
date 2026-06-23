@@ -2,14 +2,19 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"fastdeploy/internal/agent"
 	"fastdeploy/internal/config"
+	"fastdeploy/internal/ssh"
 )
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -34,7 +39,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "deploy", "list", "status", "logs", "restart", "stop":
+	case "deploy":
+		if err := runDeploy(args[1:], stdout); err != nil {
+			fmt.Fprintf(stderr, "fd deploy: %v\n", err)
+			return 1
+		}
+		return 0
+	case "list", "status", "logs", "restart", "stop":
 		return notImplemented(stderr, args[0])
 	case "env":
 		return notImplemented(stderr, "env")
@@ -51,6 +62,96 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		printHelp(stderr)
 		return 2
 	}
+}
+
+func runDeploy(args []string, stdout io.Writer) error {
+	targetName := "production"
+	options := ssh.Options{}
+
+	positionals := []string{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--identity-file":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--identity-file requires a path")
+			}
+			options.IdentityFile = args[i]
+		case "--ssh-user":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--ssh-user requires a user")
+			}
+			options.User = args[i]
+		case "--ssh-port":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("--ssh-port requires a port")
+			}
+			port, err := strconv.Atoi(args[i])
+			if err != nil || port < 1 || port > 65535 {
+				return fmt.Errorf("--ssh-port must be between 1 and 65535")
+			}
+			options.Port = port
+		case "--forward-agent":
+			options.ForwardAgent = true
+		case "--ask-pass":
+			options.AskPass = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return fmt.Errorf("unknown option %q", arg)
+			}
+			positionals = append(positionals, arg)
+		}
+	}
+	if len(positionals) > 1 {
+		return fmt.Errorf("expected at most one target")
+	}
+	if len(positionals) == 1 {
+		targetName = positionals[0]
+	}
+
+	cfg, err := config.LoadProject("fast-deploy.yaml")
+	if err != nil {
+		return err
+	}
+	plan, err := cfg.Plan(targetName)
+	if err != nil {
+		return err
+	}
+
+	options.Host = plan.Target.Host
+	if options.User == "" {
+		options.User = plan.Target.User
+	}
+	if options.Port == 0 {
+		options.Port = plan.Target.Port
+	}
+	if plan.Source.Auth.Method == "ssh_agent_forwarding" {
+		options.ForwardAgent = true
+	}
+
+	var request bytes.Buffer
+	if err := agent.EncodeRequest(&request, agent.Request{Command: "deploy", Plan: &plan}); err != nil {
+		return err
+	}
+
+	output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
+	if err != nil {
+		return err
+	}
+	response, err := agent.DecodeResponse(bytes.NewReader(output))
+	if err != nil {
+		return err
+	}
+	if !response.OK {
+		return errors.New(response.Error)
+	}
+	if response.Message != "" {
+		fmt.Fprintln(stdout, response.Message)
+	}
+	return nil
 }
 
 func runInfo(stdout io.Writer) error {
