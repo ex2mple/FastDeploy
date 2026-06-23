@@ -1,0 +1,172 @@
+package deploy
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"fastdeploy/internal/config"
+)
+
+type call struct {
+	Dir  string
+	Name string
+	Args []string
+}
+
+type fakeRunner struct {
+	calls []call
+	fail  map[string]error
+}
+
+func (r *fakeRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
+	c := call{Dir: dir, Name: name, Args: append([]string(nil), args...)}
+	r.calls = append(r.calls, c)
+	key := name + " " + strings.Join(args, " ")
+	if err := r.fail[key]; err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+func TestRunDeploysPublicRepoAndWritesGeneratedFiles(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	writeFile(t, filepath.Join(appDir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(appDir, "docker-compose.yml"), `services:
+  web:
+    image: nginx
+`)
+	writeFile(t, filepath.Join(dir, "env", "shop", "production.env"), "DATABASE_URL=postgres://bulk\nSESSION_SECRET=bulk\n")
+	writeFile(t, filepath.Join(dir, "secrets", "env", "shop", "production.env"), "SESSION_SECRET=secret\n")
+	runner := &fakeRunner{}
+	plan := testPlan(appDir)
+
+	summary, err := Run(context.Background(), plan, Options{
+		Root:   dir,
+		Runner: runner,
+		Now:    func() time.Time { return time.Date(2026, 6, 24, 1, 2, 3, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	if summary.App != "shop" || summary.Target != "production" {
+		t.Fatalf("summary = %#v", summary)
+	}
+	envData := readFile(t, filepath.Join(dir, "generated", "shop", "production", "env.env"))
+	if !strings.Contains(envData, "SESSION_SECRET=secret\n") {
+		t.Fatalf("env file = %q, want secret overlay to win", envData)
+	}
+	if !strings.Contains(envData, "DATABASE_URL=postgres://bulk\n") {
+		t.Fatalf("env file = %q", envData)
+	}
+	override := readFile(t, filepath.Join(dir, "generated", "shop", "production", "compose.override.yml"))
+	if !strings.Contains(override, "traefik.http.routers.shop-production-web.rule=Host(`shop.example.com`)") {
+		t.Fatalf("override = %q", override)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state", "shop", "production.json")); err != nil {
+		t.Fatalf("state file missing: %v", err)
+	}
+
+	wantCommands := []string{
+		"git fetch --all --prune",
+		"git checkout main",
+		"git pull --ff-only",
+		"docker compose -p shop-production -f docker-compose.yml -f " + filepath.Join(dir, "generated", "shop", "production", "compose.override.yml") + " pull --policy missing",
+		"docker compose -p shop-production -f docker-compose.yml -f " + filepath.Join(dir, "generated", "shop", "production", "compose.override.yml") + " up -d --remove-orphans",
+	}
+	gotCommands := make([]string, 0, len(runner.calls))
+	for _, c := range runner.calls {
+		gotCommands = append(gotCommands, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	if !reflect.DeepEqual(gotCommands, wantCommands) {
+		t.Fatalf("commands = %#v, want %#v", gotCommands, wantCommands)
+	}
+}
+
+func TestRunFailsBeforeComposeWhenRequiredEnvMissing(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	writeFile(t, filepath.Join(appDir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(appDir, "docker-compose.yml"), `services:
+  web:
+    image: nginx
+`)
+	runner := &fakeRunner{}
+	plan := testPlan(appDir)
+	plan.Env.Required = []string{"DATABASE_URL"}
+
+	_, err := Run(context.Background(), plan, Options{Root: dir, Runner: runner})
+	if err == nil || !strings.Contains(err.Error(), "missing required env values: DATABASE_URL") {
+		t.Fatalf("Run() error = %v, want missing env error", err)
+	}
+	for _, c := range runner.calls {
+		if c.Name == "docker" {
+			t.Fatalf("docker should not run before env validation: %#v", runner.calls)
+		}
+	}
+}
+
+func TestRunFailsFastWhenLockExists(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	writeFile(t, filepath.Join(dir, "state", "shop", "production.lock"), "pid=123\n")
+	_, err := Run(context.Background(), testPlan(appDir), Options{Root: dir, Runner: &fakeRunner{}})
+	if err == nil || !strings.Contains(err.Error(), "deployment lock is held") {
+		t.Fatalf("Run() error = %v, want lock error", err)
+	}
+}
+
+func testPlan(appDir string) config.Plan {
+	return config.Plan{
+		App: config.App{Name: "shop"},
+		Target: config.NormalizedTarget{
+			Name:   "production",
+			Host:   "my-vps",
+			Port:   22,
+			AppDir: appDir,
+		},
+		Source: config.Source{Type: "git", Repo: "https://github.com/example/shop.git", Ref: "main", Auth: config.Auth{Method: "none"}},
+		Compose: config.NormalizedCompose{
+			Project:       "shop-production",
+			Files:         []string{"docker-compose.yml"},
+			Pull:          "missing",
+			RemoveOrphans: true,
+		},
+		Routes: []config.NormalizedRoute{
+			{
+				Name:       "shop-production-web",
+				Host:       "shop.example.com",
+				Service:    "web",
+				Port:       3000,
+				Entrypoint: "websecure",
+				TLS:        config.RouteTLS{Enabled: true, CertResolver: "letsencrypt"},
+			},
+		},
+		Env: config.Env{Profile: "production", Required: []string{"DATABASE_URL", "SESSION_SECRET"}},
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	return string(data)
+}

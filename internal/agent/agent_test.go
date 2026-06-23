@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestDecodeRequestRejectsProtocolSkew(t *testing.T) {
 }
 
 func TestHandleValidatePlan(t *testing.T) {
-	resp := Handle(Request{
+	resp := Handle(context.Background(), Request{
 		Protocol: ProtocolVersion,
 		Command:  "validate-plan",
 		Plan: &config.Plan{

@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 
 	"fastdeploy/internal/config"
+	"fastdeploy/internal/deploy"
 )
 
 const ProtocolVersion = 1
@@ -41,7 +43,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	resp := Handle(req)
+	resp := Handle(context.Background(), req)
 	writeResponse(stdout, resp)
 	if !resp.OK {
 		return 1
@@ -74,7 +76,7 @@ func EncodeRequest(writer io.Writer, req Request) error {
 	return encoder.Encode(req)
 }
 
-func Handle(req Request) Response {
+func Handle(ctx context.Context, req Request) Response {
 	switch req.Command {
 	case "ping":
 		return Response{OK: true, Message: "pong"}
@@ -86,6 +88,18 @@ func Handle(req Request) Response {
 			return Response{OK: false, Error: "plan app and target are required"}
 		}
 		return Response{OK: true, Message: "plan accepted"}
+	case "deploy":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		summary, err := deploy.Run(ctx, *req.Plan, deploy.Options{})
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{
+			OK:      true,
+			Message: fmt.Sprintf("deployed %s/%s as Compose project %s", summary.App, summary.Target, summary.Project),
+		}
 	default:
 		return Response{OK: false, Error: fmt.Sprintf("unknown agent command %q", req.Command)}
 	}
