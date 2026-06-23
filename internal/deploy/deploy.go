@@ -69,10 +69,7 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 		return Summary{}, err
 	}
 
-	composeRoot := plan.Target.AppDir
-	if plan.Source.Subdir != "" {
-		composeRoot = filepath.Join(composeRoot, plan.Source.Subdir)
-	}
+	composeRoot := composeRoot(plan)
 	project, err := loadComposeProject(composeRoot, plan.Compose.Files)
 	if err != nil {
 		return Summary{}, err
@@ -119,6 +116,57 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 		return Summary{}, err
 	}
 	return summary, nil
+}
+
+func Status(ctx context.Context, plan config.Plan, opts Options) (string, error) {
+	root := opts.Root
+	if root == "" {
+		root = config.DefaultServerRoot
+	}
+	if opts.Runner == nil {
+		opts.Runner = OSRunner{}
+	}
+	if err := validatePlan(plan); err != nil {
+		return "", err
+	}
+
+	paths := buildPaths(root, plan)
+	state := "no FastDeploy state file found"
+	if data, err := os.ReadFile(paths.State); err == nil {
+		state = strings.TrimSpace(string(data))
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+
+	ps, err := opts.Runner.Run(ctx, composeRoot(plan), nil, "docker", append(composeBaseArgs(plan, paths.Override), "ps")...)
+	if err != nil {
+		return "", fmt.Errorf("docker compose ps: %w", err)
+	}
+	return state + "\n\n" + strings.TrimSpace(ps), nil
+}
+
+func Logs(ctx context.Context, plan config.Plan, opts Options, tail string) (string, error) {
+	root := opts.Root
+	if root == "" {
+		root = config.DefaultServerRoot
+	}
+	if opts.Runner == nil {
+		opts.Runner = OSRunner{}
+	}
+	if err := validatePlan(plan); err != nil {
+		return "", err
+	}
+	if tail == "" {
+		tail = "100"
+	}
+
+	paths := buildPaths(root, plan)
+	args := append(composeBaseArgs(plan, paths.Override), "logs", "--tail", tail)
+	output, err := opts.Runner.Run(ctx, composeRoot(plan), nil, "docker", args...)
+	if err != nil {
+		return "", fmt.Errorf("docker compose logs: %w", err)
+	}
+	return strings.TrimSpace(output), nil
 }
 
 func validatePlan(plan config.Plan) error {
@@ -196,15 +244,7 @@ func loadComposeProject(root string, files []string) (fdcompose.Project, error) 
 }
 
 func runCompose(ctx context.Context, runner CommandRunner, workDir string, plan config.Plan, overridePath string) error {
-	base := []string{"compose", "-p", plan.Compose.Project}
-	for _, profile := range plan.Compose.Profiles {
-		base = append(base, "--profile", profile)
-	}
-	for _, file := range plan.Compose.Files {
-		base = append(base, "-f", file)
-	}
-	base = append(base, "-f", overridePath)
-
+	base := composeBaseArgs(plan, overridePath)
 	if plan.Compose.Pull != "never" {
 		args := append(append([]string{}, base...), "pull", "--policy", plan.Compose.Pull)
 		if _, err := runner.Run(ctx, workDir, nil, "docker", args...); err != nil {
@@ -225,6 +265,25 @@ func runCompose(ctx context.Context, runner CommandRunner, workDir string, plan 
 		return fmt.Errorf("docker compose up: %w", err)
 	}
 	return nil
+}
+
+func composeBaseArgs(plan config.Plan, overridePath string) []string {
+	base := []string{"compose", "-p", plan.Compose.Project}
+	for _, profile := range plan.Compose.Profiles {
+		base = append(base, "--profile", profile)
+	}
+	for _, file := range plan.Compose.Files {
+		base = append(base, "-f", file)
+	}
+	return append(base, "-f", overridePath)
+}
+
+func composeRoot(plan config.Plan) string {
+	root := plan.Target.AppDir
+	if plan.Source.Subdir != "" {
+		root = filepath.Join(root, plan.Source.Subdir)
+	}
+	return root
 }
 
 type paths struct {

@@ -45,7 +45,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "list", "status", "logs", "restart", "stop":
+	case "status", "logs":
+		if err := runPlanCommand(args[0], args[1:], stdout); err != nil {
+			fmt.Fprintf(stderr, "fd %s: %v\n", args[0], err)
+			return 1
+		}
+		return 0
+	case "list", "restart", "stop":
 		return notImplemented(stderr, args[0])
 	case "env":
 		if err := runEnv(args[1:], stdout); err != nil {
@@ -186,6 +192,17 @@ func runEnv(args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("unknown env subcommand %q", args[0])
 	}
+}
+
+func runPlanCommand(command string, args []string, stdout io.Writer) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: fd %s <target>", command)
+	}
+	plan, options, err := planForTarget(args[0])
+	if err != nil {
+		return err
+	}
+	return invokeAgent(stdout, options, agent.Request{Command: command, Plan: &plan})
 }
 
 func runSecret(args []string, stdin io.Reader, stdout io.Writer) error {

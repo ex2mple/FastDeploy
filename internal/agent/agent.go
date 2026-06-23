@@ -111,6 +111,24 @@ func Handle(ctx context.Context, req Request) Response {
 			OK:      true,
 			Message: fmt.Sprintf("deployed %s/%s as Compose project %s", summary.App, summary.Target, summary.Project),
 		}
+	case "status":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		status, err := deploy.Status(ctx, *req.Plan, deploy.Options{})
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: status}
+	case "logs":
+		if req.Plan == nil {
+			return Response{OK: false, Error: "plan is required"}
+		}
+		logs, err := deploy.Logs(ctx, *req.Plan, deploy.Options{}, "100")
+		if err != nil {
+			return Response{OK: false, Error: err.Error()}
+		}
+		return Response{OK: true, Message: logs}
 	case "env-push":
 		if req.Env == nil {
 			return Response{OK: false, Error: "env payload is required"}

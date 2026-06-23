@@ -19,8 +19,9 @@ type call struct {
 }
 
 type fakeRunner struct {
-	calls []call
-	fail  map[string]error
+	calls  []call
+	fail   map[string]error
+	output map[string]string
 }
 
 func (r *fakeRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
@@ -29,6 +30,9 @@ func (r *fakeRunner) Run(ctx context.Context, dir string, env []string, name str
 	key := name + " " + strings.Join(args, " ")
 	if err := r.fail[key]; err != nil {
 		return "", err
+	}
+	if output, ok := r.output[key]; ok {
+		return output, nil
 	}
 	return "", nil
 }
@@ -119,6 +123,44 @@ func TestRunFailsFastWhenLockExists(t *testing.T) {
 	_, err := Run(context.Background(), testPlan(appDir), Options{Root: dir, Runner: &fakeRunner{}})
 	if err == nil || !strings.Contains(err.Error(), "deployment lock is held") {
 		t.Fatalf("Run() error = %v, want lock error", err)
+	}
+}
+
+func TestStatusUsesStateAndComposePs(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	plan := testPlan(appDir)
+	writeFile(t, filepath.Join(dir, "state", "shop", "production.json"), `{"app":"shop"}`)
+	overridePath := filepath.Join(dir, "generated", "shop", "production", "compose.override.yml")
+	command := "docker compose -p shop-production -f docker-compose.yml -f " + overridePath + " ps"
+	runner := &fakeRunner{output: map[string]string{command: "web running\n"}}
+
+	status, err := Status(context.Background(), plan, Options{Root: dir, Runner: runner})
+	if err != nil {
+		t.Fatalf("Status() error = %v", err)
+	}
+	if !strings.Contains(status, `{"app":"shop"}`) || !strings.Contains(status, "web running") {
+		t.Fatalf("status = %q", status)
+	}
+	if len(runner.calls) != 1 || runner.calls[0].Name+" "+strings.Join(runner.calls[0].Args, " ") != command {
+		t.Fatalf("calls = %#v", runner.calls)
+	}
+}
+
+func TestLogsUsesComposeLogsWithTail(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	plan := testPlan(appDir)
+	overridePath := filepath.Join(dir, "generated", "shop", "production", "compose.override.yml")
+	command := "docker compose -p shop-production -f docker-compose.yml -f " + overridePath + " logs --tail 50"
+	runner := &fakeRunner{output: map[string]string{command: "web log line\n"}}
+
+	logs, err := Logs(context.Background(), plan, Options{Root: dir, Runner: runner}, "50")
+	if err != nil {
+		t.Fatalf("Logs() error = %v", err)
+	}
+	if logs != "web log line" {
+		t.Fatalf("logs = %q", logs)
 	}
 }
 
