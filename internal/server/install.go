@@ -35,6 +35,9 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := validateLinuxAgentBinary(opts.AgentBinary, binary); err != nil {
+		return "", err
+	}
 	script := BuildInstallScript(binary, opts.ACMEEmail, opts.SetupPublicKey)
 	output, err := (ssh.Client{Options: opts.SSH}).Run(ctx, []string{"sh", "-s"}, []byte(script))
 	if err != nil {
@@ -53,6 +56,20 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 		}
 	}
 	return string(output), nil
+}
+
+// validateLinuxAgentBinary rejects an agent binary that is not a Linux ELF
+// executable. FastDeploy installs fastdeployd onto an Ubuntu/Debian server, so a
+// host-native binary (e.g. a macOS Mach-O build) would land on the VPS and fail
+// at runtime with a cryptic "Exec format error". Catching it here turns that
+// into an actionable message before the binary is ever shipped.
+func validateLinuxAgentBinary(path string, binary []byte) error {
+	// ELF magic: 0x7F 'E' 'L' 'F'.
+	if len(binary) >= 4 && binary[0] == 0x7f && binary[1] == 'E' && binary[2] == 'L' && binary[3] == 'F' {
+		return nil
+	}
+	return fmt.Errorf("agent binary %s is not a Linux ELF executable; "+
+		"build fastdeployd for the server with: GOOS=linux GOARCH=amd64 go build -o fastdeployd ./cmd/fastdeployd", path)
 }
 
 func ResolveAgentBinary() (string, error) {
@@ -74,8 +91,14 @@ func ResolveAgentBinary() (string, error) {
 }
 
 func BuildInstallScript(agentBinary []byte, acmeEmail, setupPublicKey string) string {
-	if acmeEmail == "" {
-		acmeEmail = "admin@example.com"
+	// Only configure an ACME contact email when the operator supplied one. ACME
+	// contact is optional (RFC 8555), and Let's Encrypt rejects registration with
+	// a placeholder address such as admin@example.com ("contact email has
+	// forbidden domain"), which would silently break certificate issuance. When
+	// no email is given we omit the flag entirely and register without a contact.
+	acmeEmailFlag := ""
+	if acmeEmail != "" {
+		acmeEmailFlag = "      - --certificatesresolvers.letsencrypt.acme.email=$ACME_EMAIL\n"
 	}
 	encoded := base64.StdEncoding.EncodeToString(agentBinary)
 	// The script is piped to "sh -s" over a non-interactive SSH session (stdin
@@ -160,7 +183,11 @@ fi
 $SUDO tee "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" >/dev/null <<FASTDEPLOY_TRAEFIK
 services:
   traefik:
-    image: traefik:v3.4
+    # v3.6+ negotiates the Docker API version. Earlier Traefik releases pin API
+    # 1.24 in code (ignoring DOCKER_API_VERSION), which Docker Engine 28+/29+
+    # reject ("client version 1.24 is too old"), causing the Docker provider to
+    # load zero routers — every route 503s and no certificates are issued.
+    image: traefik:v3.6
     container_name: fastdeploy-traefik
     restart: unless-stopped
     security_opt:
@@ -172,8 +199,7 @@ services:
       - --providers.file.directory=/etc/traefik/dynamic
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
-      - --certificatesresolvers.letsencrypt.acme.email=$ACME_EMAIL
-      - --certificatesresolvers.letsencrypt.acme.storage=/var/lib/traefik/acme.json
+%s      - --certificatesresolvers.letsencrypt.acme.storage=/var/lib/traefik/acme.json
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
     ports:
       - "80:80"
@@ -193,7 +219,7 @@ FASTDEPLOY_TRAEFIK
 $SUDO docker compose -p fastdeploy-traefik -f "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" up -d
 "$AGENT_PATH" version
 echo "FastDeploy server install complete"
-`, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), shellValue(setupPublicKey), chunkBase64(encoded))
+`, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), shellValue(setupPublicKey), chunkBase64(encoded), acmeEmailFlag)
 }
 
 func PrepareSetupKey(host, identityFile string) (string, string, error) {

@@ -91,7 +91,8 @@ Implement:
 - apply defaults;
 - merge target-specific overrides into a normalized deployment plan;
 - produce normalized config;
-- reject invalid app names, invalid routes, missing compose files.
+- reject invalid app names, invalid routes, and unsafe Compose paths locally;
+  missing Compose files are rejected server-side after checkout.
 
 Important: route `name` is optional. Generate a stable name when absent.
 

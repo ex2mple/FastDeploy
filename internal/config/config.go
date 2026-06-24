@@ -181,7 +181,7 @@ func LoadProject(path string) (*Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if err := cfg.validateLocalComposeFiles(); err != nil {
+	if err := cfg.validateComposeFilePaths(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
@@ -223,6 +223,9 @@ func (c *Config) Validate() error {
 		if target.Source != nil {
 			if target.Source.Ref == "" && target.Source.Subdir == "" {
 				return fmt.Errorf("targets.%s.source must set ref or subdir", name)
+			}
+			if err := validateSourceSubdir(target.Source.Subdir, "targets."+name+".source"); err != nil {
+				return err
 			}
 		}
 		if target.Compose != nil {
@@ -345,19 +348,11 @@ func (c *Config) TargetNames() []string {
 	return names
 }
 
-func (c *Config) validateLocalComposeFiles() error {
-	if c.baseDir == "" {
-		return nil
-	}
-
+func (c *Config) validateComposeFilePaths() error {
 	for _, targetName := range c.TargetNames() {
 		plan, err := c.Plan(targetName)
 		if err != nil {
 			return err
-		}
-		root := c.baseDir
-		if plan.Source.Subdir != "" {
-			root = filepath.Join(root, plan.Source.Subdir)
 		}
 		for _, file := range plan.Compose.Files {
 			if filepath.IsAbs(file) {
@@ -366,17 +361,6 @@ func (c *Config) validateLocalComposeFiles() error {
 			clean := filepath.Clean(file)
 			if clean == "." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean == ".." {
 				return fmt.Errorf("target %s compose file %q must stay inside the project", targetName, file)
-			}
-			path := filepath.Join(root, clean)
-			info, err := os.Stat(path)
-			if err != nil {
-				if os.IsNotExist(err) {
-					return fmt.Errorf("target %s compose file %q does not exist", targetName, filepath.Join(plan.Source.Subdir, clean))
-				}
-				return err
-			}
-			if info.IsDir() {
-				return fmt.Errorf("target %s compose file %q is a directory", targetName, filepath.Join(plan.Source.Subdir, clean))
 			}
 		}
 	}
@@ -390,12 +374,29 @@ func validateSource(source Source, path string) error {
 	if source.Repo == "" {
 		return fmt.Errorf("%s.repo is required", path)
 	}
+	if err := validateSourceSubdir(source.Subdir, path); err != nil {
+		return err
+	}
 	method := source.Auth.Method
 	if method != "" && method != "none" && method != "server_ssh_key" && method != "ssh_agent_forwarding" && method != "https_token" {
 		return fmt.Errorf("%s.auth.method is invalid", path)
 	}
 	if source.Auth.Secret != "" && !secretPattern.MatchString(source.Auth.Secret) {
 		return fmt.Errorf("%s.auth.secret must match %s", path, secretPattern.String())
+	}
+	return nil
+}
+
+func validateSourceSubdir(subdir, path string) error {
+	if subdir == "" {
+		return nil
+	}
+	if filepath.IsAbs(subdir) {
+		return fmt.Errorf("%s.subdir must be relative", path)
+	}
+	clean := filepath.Clean(subdir)
+	if clean == "." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean == ".." {
+		return fmt.Errorf("%s.subdir must stay inside the project", path)
 	}
 	return nil
 }
@@ -592,7 +593,12 @@ func slugify(value string) string {
 	var builder strings.Builder
 	lastDash := false
 	for _, r := range value {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' {
+		// Dots are intentionally NOT preserved: the slug becomes a Traefik
+		// router/service name, and Traefik uses '.' as the label-key separator.
+		// A name like "...-deploy.example.com-..." would be parsed as nested keys,
+		// the loadbalancer port would never bind to the service, and the route
+		// would return 503. Underscores and digits are safe in Traefik names.
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
 			builder.WriteRune(r)
 			lastDash = false
 			continue

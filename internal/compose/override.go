@@ -11,6 +11,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// httpEntrypoint is the Traefik entrypoint name bound to port 80 by the server
+// install (see internal/server/install.go). The HTTP→HTTPS redirect router for
+// TLS routes is published on it.
+const httpEntrypoint = "web"
+
 type Project struct {
 	Services map[string]Service `yaml:"services"`
 }
@@ -165,6 +170,25 @@ func routeLabels(route config.NormalizedRoute) []string {
 				labels = append(labels, prefix+".sans="+strings.Join(domain.SANs, ","))
 			}
 		}
+		// For a TLS route, also publish a companion router on the HTTP entrypoint
+		// that redirects to HTTPS. Without it, plain http:// requests for this host
+		// land on the web entrypoint where no router matches and Traefik returns
+		// 404/503. The ACME HTTP-01 challenge keeps working because Traefik serves
+		// challenge requests ahead of user routers. The redirect router carries no
+		// TLS and no user middlewares — it only bounces the scheme.
+		httpRouter := "traefik.http.routers." + route.Name + "-http"
+		redirect := "traefik.http.middlewares." + route.Name + "-https-redirect"
+		labels = append(labels,
+			httpRouter+".rule="+routeRule(route),
+			httpRouter+".entrypoints="+httpEntrypoint,
+			httpRouter+".middlewares="+route.Name+"-https-redirect",
+			// Every Traefik router must reference a service or it is dropped as
+			// invalid, even one that only redirects. Point at the same backend; the
+			// redirect middleware fires before the service is ever contacted.
+			httpRouter+".service="+route.Name,
+			redirect+".redirectscheme.scheme=https",
+			redirect+".redirectscheme.permanent=true",
+		)
 	}
 	if len(route.Middlewares) > 0 {
 		labels = append(labels, router+".middlewares="+strings.Join(route.Middlewares, ","))

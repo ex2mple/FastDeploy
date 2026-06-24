@@ -16,6 +16,10 @@ func TestBuildInstallScriptIncludesRuntimeSteps(t *testing.T) {
 	assertContains(t, script, "providers.docker.network=$PROXY_NETWORK")
 	assertContains(t, script, "providers.file.directory=/etc/traefik/dynamic")
 	assertContains(t, script, "certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web")
+	// Traefik must be v3.6+ so its Docker provider negotiates the API version;
+	// earlier releases pin API 1.24 and modern Docker Engines reject it, loading
+	// zero routers.
+	assertContains(t, script, "image: traefik:v3.6")
 	assertContains(t, script, "ops@example.com")
 	assertContains(t, script, "authorized_keys")
 	assertContains(t, script, "ssh-ed25519 AAAA test")
@@ -23,9 +27,22 @@ func TestBuildInstallScriptIncludesRuntimeSteps(t *testing.T) {
 	assertContains(t, script, base64.StdEncoding.EncodeToString([]byte("agent-binary")))
 }
 
-func TestBuildInstallScriptDefaultsACMEEmail(t *testing.T) {
+func TestBuildInstallScriptOmitsACMEEmailWhenUnset(t *testing.T) {
+	// With no operator email, the ACME email flag must be omitted entirely rather
+	// than defaulted to a placeholder address Let's Encrypt would reject.
 	script := BuildInstallScript([]byte("agent"), "", "")
-	assertContains(t, script, "admin@example.com")
+	if strings.Contains(script, "acme.email=") {
+		t.Fatalf("expected no acme.email flag when email is unset")
+	}
+	if strings.Contains(script, "example.com") {
+		t.Fatalf("script should not embed a placeholder example.com email")
+	}
+}
+
+func TestBuildInstallScriptIncludesACMEEmailWhenSet(t *testing.T) {
+	script := BuildInstallScript([]byte("agent"), "ops@fastdeploy.test", "")
+	assertContains(t, script, "acme.email=$ACME_EMAIL")
+	assertContains(t, script, "ops@fastdeploy.test")
 }
 
 func TestBuildInstallScriptSudoHandling(t *testing.T) {

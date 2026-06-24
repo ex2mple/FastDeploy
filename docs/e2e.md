@@ -71,7 +71,7 @@ Without a valid DNS record the deploy still succeeds, but the HTTPS smoke test w
 
 | Variable | Mapped flag | Description |
 |---|---|---|
-| `FD_ACME_EMAIL` | `--acme-email` | Email address registered with Let's Encrypt. Strongly recommended for production. Without it Traefik uses an anonymous ACME account. |
+| `FD_ACME_EMAIL` | `--acme-email` | Email address registered with Let's Encrypt. Recommended for production (renewal/expiry notices). When unset, FastDeploy omits the ACME contact entirely and registers an anonymous account — certificates still issue. Do **not** expect a placeholder like `admin@example.com` to work: Let's Encrypt rejects `example.com` and similar reserved domains, which silently blocks issuance. |
 
 ---
 
@@ -127,7 +127,9 @@ FD_ACME_EMAIL=ops@example.com   \
 
 ### Step 1 — Build binaries
 
-Runs `go build` for both `cmd/fd` and `cmd/fastdeployd` and places the binaries in `bin/`.
+Builds both binaries into `bin/`. `fd` runs on your machine and is built for the host platform. `fastdeployd` runs on the **VPS**, so it is cross-compiled for the server: the script probes the remote architecture (`uname -m`) and builds with `GOOS=linux` and a matching `GOARCH` (falling back to `amd64` if the probe cannot connect).
+
+This matters because shipping a host-native agent (for example a macOS `arm64` build) to a Linux server produces a cryptic `Exec format error` during install. `fd server install` additionally rejects any agent binary that is not a Linux ELF executable, with a message telling you how to cross-compile.
 
 **Failure means:** compilation error in the local codebase. Fix the build first.
 
@@ -150,9 +152,11 @@ Loads and parses `fast-deploy.yaml`, then prints the resolved plan.
 SSHes into `FD_HOST` and runs the bootstrap sequence:
 - Installs Docker Engine (if absent)
 - Installs `docker compose` plugin
-- Deploys the Traefik container (with Let's Encrypt configured if `FD_ACME_EMAIL` is set)
+- Deploys the Traefik container (`traefik:v3.6`, with Let's Encrypt configured if `FD_ACME_EMAIL` is set)
 - Copies the locally-built `fastdeployd` binary to the server
 - Starts the `fastdeployd` daemon
+
+**Traefik version:** the stack pins `traefik:v3.6` or newer. Earlier Traefik releases hard-code Docker API version 1.24, which Docker Engine 28+/29+ reject (`client version 1.24 is too old`); the Docker provider then loads zero routers and every route returns 503. v3.6 negotiates the API version automatically. Do not downgrade the image below v3.6.
 
 **Failure means:** SSH connectivity problem, insufficient privileges on the server, apt/package installation failure, or the server OS is not Ubuntu/Debian.
 
@@ -201,9 +205,16 @@ Issues `curl` requests to `http://FD_DOMAIN/` and `https://FD_DOMAIN/` and print
 | 000 (connection refused) | App not yet accepting connections — may still be starting |
 | Non-2xx/30x on HTTPS | TLS cert likely still issuing; wait 1-2 min and retry |
 
+**HTTP→HTTPS redirect:** for any route with `tls.enabled: true`, FastDeploy publishes a companion router on the HTTP entrypoint that 301-redirects to HTTPS. A plain `http://` request to the domain therefore returns `301`, not the page. The ACME HTTP-01 challenge still works because Traefik serves challenge requests ahead of user routers. (Note: a redirect cannot fix *mixed-content* warnings caused by an app hard-coding `http://` URLs for third-party assets in its own HTML — that is an application bug, not an ingress one.)
+
 TLS certificate issuance by Let's Encrypt can take 1-2 minutes after the first deploy. Re-run after waiting:
 ```bash
 curl -v https://${FD_DOMAIN}/
+```
+
+If a plain-HTTP check returns an unexpected 503 with an HTML body from your *local* machine while `https://` works, suspect an intermediary on your network (corporate/proxy interception of port 80). Verify the redirect directly on the server instead:
+```bash
+ssh "${FD_HOST}" 'curl -sI -H "Host: ${FD_DOMAIN}" http://127.0.0.1/'   # expect: 301 + Location: https://...
 ```
 
 ### Step 10 — PASS summary

@@ -89,7 +89,7 @@ env:
 	if plan.Target.AppDir != "/var/lib/fast-deploy/apps/shop/staging" {
 		t.Fatalf("Target.AppDir = %q", plan.Target.AppDir)
 	}
-	if got := plan.Routes[0].Name; got != "shop-staging-staging.shop.example.com-web-8081" {
+	if got := plan.Routes[0].Name; got != "shop-staging-staging-shop-example-com-web-8081" {
 		t.Fatalf("route name = %q", got)
 	}
 	if plan.Routes[0].Entrypoint != "web" {
@@ -123,7 +123,7 @@ compose:
 	}
 }
 
-func TestLoadProjectRejectsMissingComposeFiles(t *testing.T) {
+func TestLoadProjectAllowsComposeFilesAbsentFromLocalWorkingTree(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "fast-deploy.yaml")
 	writeFile(t, path, `version: "1"
@@ -140,11 +140,33 @@ compose:
     - docker-compose.yml
 `)
 
+	if _, err := LoadProject(path); err != nil {
+		t.Fatalf("LoadProject() error = %v", err)
+	}
+}
+
+func TestLoadProjectRejectsUnsafeComposeFilePaths(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: prod-vps
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - ../docker-compose.yml
+`)
+
 	_, err := LoadProject(path)
 	if err == nil {
-		t.Fatalf("LoadProject() error = nil, want missing compose file error")
+		t.Fatalf("LoadProject() error = nil, want unsafe compose file error")
 	}
-	if got := err.Error(); got != `target production compose file "docker-compose.yml" does not exist` {
+	if got := err.Error(); got != `target production compose file "../docker-compose.yml" must stay inside the project` {
 		t.Fatalf("LoadProject() error = %q", got)
 	}
 }
@@ -188,6 +210,34 @@ compose:
 	}
 	if len(plan.Compose.Files) != 1 || plan.Compose.Files[0] != "compose.prod.yml" {
 		t.Fatalf("Compose.Files = %#v", plan.Compose.Files)
+	}
+}
+
+func TestLoadProjectRejectsUnsafeTargetSourceSubdir(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: prod-vps
+    source:
+      subdir: ../deploy
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+
+	_, err := LoadProject(path)
+	if err == nil {
+		t.Fatalf("LoadProject() error = nil, want unsafe source subdir error")
+	}
+	if got := err.Error(); got != `targets.production.source.subdir must stay inside the project` {
+		t.Fatalf("LoadProject() error = %q", got)
 	}
 }
 

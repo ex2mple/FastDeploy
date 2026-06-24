@@ -127,25 +127,27 @@ run() {
   fi
 }
 
-# Build the --ssh-user / --ssh-port / --identity-file / --ask-pass / --setup-ssh-key
-# flag arrays that get appended to fd commands.
-ssh_flags() {
-  local flags=()
-  [[ -n "${FD_SSH_USER}" ]]  && flags+=(--ssh-user "${FD_SSH_USER}")
-  [[ -n "${FD_SSH_PORT}" ]]  && flags+=(--ssh-port "${FD_SSH_PORT}")
-  [[ -n "${FD_IDENTITY}" ]]  && flags+=(--identity-file "${FD_IDENTITY}")
-  [[ "${FD_ASK_PASS}" == "1" ]] && flags+=(--ask-pass)
-  printf '%s\n' "${flags[@]+"${flags[@]}"}"
+# Build the --ssh-user / --ssh-port / --identity-file / --ask-pass /
+# --setup-ssh-key flag arrays that get appended to fd commands.
+build_ssh_flags() {
+  _SSH_FLAGS=()
+  [[ -n "${FD_SSH_USER}" ]]  && _SSH_FLAGS+=(--ssh-user "${FD_SSH_USER}")
+  [[ -n "${FD_SSH_PORT}" ]]  && _SSH_FLAGS+=(--ssh-port "${FD_SSH_PORT}")
+  [[ -n "${FD_IDENTITY}" ]]  && _SSH_FLAGS+=(--identity-file "${FD_IDENTITY}")
+  [[ "${FD_ASK_PASS}" == "1" ]] && _SSH_FLAGS+=(--ask-pass)
+  # The trailing [[ ]] && ... lines above return non-zero whenever the guard is
+  # false. Under `set -e` that would abort the caller, so return success here.
+  return 0
 }
 
-install_flags() {
-  local flags=()
-  mapfile -t flags < <(ssh_flags)
-  [[ -n "${FD_ACME_EMAIL}" ]] && flags+=(--acme-email "${FD_ACME_EMAIL}")
-  [[ "${FD_SETUP_SSH_KEY}" == "1" ]] && flags+=(--setup-ssh-key)
+build_install_flags() {
+  build_ssh_flags
+  _INSTALL_FLAGS=("${_SSH_FLAGS[@]+"${_SSH_FLAGS[@]}"}")
+  [[ -n "${FD_ACME_EMAIL}" ]] && _INSTALL_FLAGS+=(--acme-email "${FD_ACME_EMAIL}")
+  [[ "${FD_SETUP_SSH_KEY}" == "1" ]] && _INSTALL_FLAGS+=(--setup-ssh-key)
   # Always point at the locally-built agent binary
-  flags+=(--agent-binary "${BIN_DIR}/fastdeployd")
-  printf '%s\n' "${flags[@]+"${flags[@]}"}"
+  _INSTALL_FLAGS+=(--agent-binary "${BIN_DIR}/fastdeployd")
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -163,11 +165,34 @@ COMPOSE_PROJECT="$(echo "${FD_APP}-production" | tr '[:upper:]' '[:lower:]' | tr
 # ---------------------------------------------------------------------------
 # STEP 1: Build binaries
 # ---------------------------------------------------------------------------
+# fd runs on this machine, so it is built for the host platform.
+# fastdeployd runs on the VPS, so it MUST be cross-compiled for the server's
+# OS/arch (always Linux for the MVP). Shipping a host-native agent binary is the
+# classic cause of "Exec format error" on the server, so detect the remote
+# architecture and target it explicitly.
 banner "1/10  Build bin/fd and bin/fastdeployd"
 mkdir -p "${BIN_DIR}"
-run "build-fd"         go build -o "${BIN_DIR}/fd"          "${REPO_ROOT}/cmd/fd"
-run "build-fastdeployd" go build -o "${BIN_DIR}/fastdeployd" "${REPO_ROOT}/cmd/fastdeployd"
-pass "Binaries built: ${BIN_DIR}/fd  ${BIN_DIR}/fastdeployd"
+run "build-fd" go build -o "${BIN_DIR}/fd" "${REPO_ROOT}/cmd/fd"
+
+# Best-effort detection of the server CPU architecture. Falls back to amd64,
+# which covers the common cloud VPS case, if the probe connection cannot run.
+detect_agent_arch() {
+  local uname_m=""
+  uname_m="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "${FD_HOST}" 'uname -m' 2>/dev/null || true)"
+  case "${uname_m}" in
+    x86_64|amd64)        echo "amd64" ;;
+    aarch64|arm64)       echo "arm64" ;;
+    armv7l|armv6l|arm)   echo "arm" ;;
+    "")                  echo "amd64" ;;  # probe failed; assume amd64
+    *)                   echo "amd64" ;;  # unknown; assume amd64
+  esac
+}
+
+AGENT_GOARCH="$(detect_agent_arch)"
+info "Building fastdeployd for linux/${AGENT_GOARCH}"
+run "build-fastdeployd" env GOOS=linux GOARCH="${AGENT_GOARCH}" \
+  go build -o "${BIN_DIR}/fastdeployd" "${REPO_ROOT}/cmd/fastdeployd"
+pass "Binaries built: ${BIN_DIR}/fd (host)  ${BIN_DIR}/fastdeployd (linux/${AGENT_GOARCH})"
 
 # ---------------------------------------------------------------------------
 # STEP 2: Write fast-deploy.yaml
@@ -238,7 +263,7 @@ pass "Config parsed successfully"
 # ---------------------------------------------------------------------------
 banner "4/10  fd server install — bootstrap VPS"
 
-mapfile -t _INSTALL_FLAGS < <(install_flags)
+build_install_flags
 run "fd-server-install" "${FD}" server install "${FD_HOST}" "${_INSTALL_FLAGS[@]+"${_INSTALL_FLAGS[@]}"}"
 pass "Server install completed"
 
@@ -247,7 +272,7 @@ pass "Server install completed"
 # ---------------------------------------------------------------------------
 banner "5/10  fd server info — verify agent and Traefik"
 
-mapfile -t _SSH_FLAGS < <(ssh_flags)
+build_ssh_flags
 INFO_OUTPUT="$("${FD}" server info "${FD_HOST}" "${_SSH_FLAGS[@]+"${_SSH_FLAGS[@]}"}" 2>&1)"
 echo "${INFO_OUTPUT}"
 

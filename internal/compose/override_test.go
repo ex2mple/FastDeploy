@@ -59,6 +59,13 @@ func TestGenerateOverrideAddsTraefikLabelsAndEnvFile(t *testing.T) {
 	assertContains(t, web.Labels, "traefik.http.routers.shop-production-web.tls.certresolver=letsencrypt")
 	assertContains(t, web.Labels, "traefik.http.routers.shop-production-web.middlewares=compress@file")
 	assertContains(t, web.Labels, "traefik.http.services.shop-production-web.loadbalancer.server.port=3000")
+	// TLS route also gets an HTTP→HTTPS redirect router on the web entrypoint.
+	assertContains(t, web.Labels, "traefik.http.routers.shop-production-web-http.rule=Host(`shop.example.com`) && PathPrefix(`/app`)")
+	assertContains(t, web.Labels, "traefik.http.routers.shop-production-web-http.entrypoints=web")
+	assertContains(t, web.Labels, "traefik.http.routers.shop-production-web-http.middlewares=shop-production-web-https-redirect")
+	assertContains(t, web.Labels, "traefik.http.routers.shop-production-web-http.service=shop-production-web")
+	assertContains(t, web.Labels, "traefik.http.middlewares.shop-production-web-https-redirect.redirectscheme.scheme=https")
+	assertContains(t, web.Labels, "traefik.http.middlewares.shop-production-web-https-redirect.redirectscheme.permanent=true")
 
 	worker := out.Services["worker"]
 	assertStringSet(t, worker.EnvFile, []string{"/var/lib/fast-deploy/generated/shop/production/env.env"})
@@ -110,6 +117,12 @@ networks:
 	assertStringSet(t, web.Networks, []string{"fastdeploy_proxy"})
 	if contains(web.Networks, "default") {
 		t.Fatalf("web networks = %#v, default network should not be added for custom-network service", web.Networks)
+	}
+	// A non-TLS route must not emit an HTTP→HTTPS redirect router.
+	for _, label := range web.Labels {
+		if strings.Contains(label, "redirectscheme") || strings.Contains(label, "-http.") {
+			t.Fatalf("non-TLS route should not have a redirect router, found %q", label)
+		}
 	}
 }
 
