@@ -83,4 +83,10 @@ func TestTestUsesDeployKeyForGit(t *testing.T) {
 	if len(runner.env) != 1 || !strings.Contains(runner.env[0][0], "GIT_SSH_COMMAND=ssh -i ") {
 		t.Fatalf("env = %#v", runner.env)
 	}
+	if !strings.Contains(runner.env[0][0], "StrictHostKeyChecking=accept-new") {
+		t.Fatalf("env missing host key policy: %#v", runner.env)
+	}
+	if !strings.Contains(runner.env[0][0], filepath.Join(keyDir, "known_hosts")) {
+		t.Fatalf("env missing app known_hosts file: %#v", runner.env)
+	}
 }

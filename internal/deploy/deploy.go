@@ -12,6 +12,7 @@ import (
 
 	fdcompose "fastdeploy/internal/compose"
 	"fastdeploy/internal/config"
+	"fastdeploy/internal/gitssh"
 )
 
 type CommandRunner interface {
@@ -65,7 +66,7 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 	}
 	defer lock.release()
 
-	if err := syncRepo(ctx, opts.Runner, plan); err != nil {
+	if err := syncRepo(ctx, opts.Runner, root, plan); err != nil {
 		return Summary{}, err
 	}
 
@@ -224,21 +225,18 @@ func validatePlan(plan config.Plan) error {
 	return nil
 }
 
-func syncRepo(ctx context.Context, runner CommandRunner, plan config.Plan) error {
+func syncRepo(ctx context.Context, runner CommandRunner, root string, plan config.Plan) error {
 	if _, err := os.Stat(filepath.Join(plan.Target.AppDir, ".git")); os.IsNotExist(err) {
 		if err := os.MkdirAll(filepath.Dir(plan.Target.AppDir), 0o755); err != nil {
 			return err
 		}
-		args := []string{"clone", plan.Source.Repo, plan.Target.AppDir}
-		if plan.Source.Auth.Method == "server_ssh_key" {
-			keyPath := filepath.Join(config.DefaultServerRoot, "secrets", "git", plan.App.Name, "id_ed25519")
-			args = append([]string{"-c", "core.sshCommand=ssh -i " + keyPath + " -o IdentitiesOnly=yes"}, args...)
-		}
+		args := gitArgs(plan, root, "clone", plan.Source.Repo, plan.Target.AppDir)
 		if _, err := runner.Run(ctx, "", nil, "git", args...); err != nil {
 			return fmt.Errorf("git clone: %w", err)
 		}
 	} else {
-		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", "fetch", "--all", "--prune"); err != nil {
+		args := gitArgs(plan, root, "fetch", "--all", "--prune")
+		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", args...); err != nil {
 			return fmt.Errorf("git fetch: %w", err)
 		}
 	}
@@ -247,11 +245,21 @@ func syncRepo(ctx context.Context, runner CommandRunner, plan config.Plan) error
 		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", "checkout", plan.Source.Ref); err != nil {
 			return fmt.Errorf("git checkout %s: %w", plan.Source.Ref, err)
 		}
-		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", "pull", "--ff-only"); err != nil {
+		args := gitArgs(plan, root, "pull", "--ff-only")
+		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", args...); err != nil {
 			return fmt.Errorf("git pull: %w", err)
 		}
 	}
 	return nil
+}
+
+func gitArgs(plan config.Plan, root string, args ...string) []string {
+	args = append([]string(nil), args...)
+	if plan.Source.Auth.Method != "server_ssh_key" {
+		return args
+	}
+	keyPath := filepath.Join(root, "secrets", "git", plan.App.Name, "id_ed25519")
+	return append([]string{"-c", "core.sshCommand=" + gitssh.Command(keyPath)}, args...)
 }
 
 func loadComposeProject(root string, files []string) (fdcompose.Project, error) {

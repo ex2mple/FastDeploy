@@ -158,6 +158,55 @@ func TestServerInitWizardNoProjectPrintsInitHint(t *testing.T) {
 	}
 }
 
+func TestBuildServerInstallOptionsDoesNotUseGeneratedSetupKeyForFirstConnection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	options, err := buildServerInstallOptions(ssh.Options{Host: "root@example.com"}, "/tmp/fastdeployd", "ops@example.com", true)
+	if err != nil {
+		t.Fatalf("buildServerInstallOptions() error = %v", err)
+	}
+
+	if options.SSH.IdentityFile != "" {
+		t.Fatalf("first SSH identity = %q, want OpenSSH defaults", options.SSH.IdentityFile)
+	}
+	if options.VerifyIdentityFile == "" {
+		t.Fatal("VerifyIdentityFile is empty, want generated key")
+	}
+	if !strings.HasPrefix(options.VerifyIdentityFile, filepath.Join(home, ".fast-deploy", "keys")) {
+		t.Fatalf("VerifyIdentityFile = %q, want managed key under test HOME", options.VerifyIdentityFile)
+	}
+	if options.SetupPublicKey == "" {
+		t.Fatal("SetupPublicKey is empty, want generated public key")
+	}
+}
+
+func TestBuildServerInstallOptionsPreservesExplicitIdentityForFirstConnection(t *testing.T) {
+	dir := t.TempDir()
+	identityFile := filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(identityFile+".pub", []byte("ssh-ed25519 AAAA explicit\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+
+	options, err := buildServerInstallOptions(ssh.Options{
+		Host:         "root@example.com",
+		IdentityFile: identityFile,
+	}, "/tmp/fastdeployd", "ops@example.com", true)
+	if err != nil {
+		t.Fatalf("buildServerInstallOptions() error = %v", err)
+	}
+
+	if options.SSH.IdentityFile != identityFile {
+		t.Fatalf("first SSH identity = %q, want %q", options.SSH.IdentityFile, identityFile)
+	}
+	if options.VerifyIdentityFile != identityFile {
+		t.Fatalf("VerifyIdentityFile = %q, want %q", options.VerifyIdentityFile, identityFile)
+	}
+	if options.SetupPublicKey != "ssh-ed25519 AAAA explicit" {
+		t.Fatalf("SetupPublicKey = %q, want explicit public key", options.SetupPublicKey)
+	}
+}
+
 func TestParseSSHFlagsSplitsOptionsAndTarget(t *testing.T) {
 	options, positionals, err := parseSSHFlags([]string{
 		"production", "--ssh-user", "deploy", "--ssh-port", "2222",

@@ -34,6 +34,19 @@ This starts a guided project wizard. It detects Compose files, asks for app name
 targets, Git source, routes, domain names, and TLS preferences, then writes
 `fast-deploy.yaml`.
 
+For static frontend projects, scaffold the production container and FastDeploy
+defaults in one step:
+
+```bash
+fd init -template angular
+fd init -template react
+fd init -template vue
+```
+
+These template modes write `Dockerfile`, `docker-compose.yml`, `nginx.conf`,
+`.dockerignore`, and `fast-deploy.yaml`. They use a `web` service on internal
+port `80`; FastDeploy still handles Traefik, TLS, and public routing.
+
 Bootstrap a VPS with an interactive wizard:
 
 ```bash

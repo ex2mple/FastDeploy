@@ -1,6 +1,8 @@
 .gocache/
 .gomodcache/
 .codegraph/
+.DS_Store
+.idea/
 
 # Built binaries
 /bin/

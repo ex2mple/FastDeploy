@@ -93,6 +93,70 @@ func TestRunDeploysPublicRepoAndWritesGeneratedFiles(t *testing.T) {
 	}
 }
 
+func TestSyncRepoUsesServerSSHKeyForCloneFetchAndPull(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	plan := testPlan(appDir)
+	plan.Source.Repo = "git@github.com:example/shop.git"
+	plan.Source.Auth.Method = "server_ssh_key"
+	keyPath := filepath.Join(dir, "secrets", "git", "shop", "id_ed25519")
+	knownHostsPath := filepath.Join(dir, "secrets", "git", "shop", "known_hosts")
+
+	cloneRunner := &fakeRunner{}
+	clonePlan := plan
+	clonePlan.Source.Ref = ""
+	if err := syncRepo(context.Background(), cloneRunner, dir, clonePlan); err != nil {
+		t.Fatalf("syncRepo() clone error = %v", err)
+	}
+	if len(cloneRunner.calls) != 1 {
+		t.Fatalf("clone calls = %#v", cloneRunner.calls)
+	}
+	cloneCommand := cloneRunner.calls[0].Name + " " + strings.Join(cloneRunner.calls[0].Args, " ")
+	for _, want := range []string{
+		"git -c core.sshCommand=ssh -i '" + keyPath + "'",
+		"StrictHostKeyChecking=accept-new",
+		"UserKnownHostsFile='" + knownHostsPath + "'",
+		"clone git@github.com:example/shop.git " + appDir,
+	} {
+		if !strings.Contains(cloneCommand, want) {
+			t.Fatalf("clone command missing %q: %s", want, cloneCommand)
+		}
+	}
+
+	writeFile(t, filepath.Join(appDir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	fetchRunner := &fakeRunner{}
+	if err := syncRepo(context.Background(), fetchRunner, dir, plan); err != nil {
+		t.Fatalf("syncRepo() fetch error = %v", err)
+	}
+	gotCommands := make([]string, 0, len(fetchRunner.calls))
+	for _, c := range fetchRunner.calls {
+		gotCommands = append(gotCommands, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	if len(gotCommands) != 3 {
+		t.Fatalf("commands = %#v", gotCommands)
+	}
+	for _, command := range []string{gotCommands[0], gotCommands[2]} {
+		for _, want := range []string{
+			"git -c core.sshCommand=ssh -i '" + keyPath + "'",
+			"StrictHostKeyChecking=accept-new",
+			"UserKnownHostsFile='" + knownHostsPath + "'",
+		} {
+			if !strings.Contains(command, want) {
+				t.Fatalf("command missing %q: %s", want, command)
+			}
+		}
+	}
+	if !strings.Contains(gotCommands[0], "fetch --all --prune") {
+		t.Fatalf("fetch command = %s", gotCommands[0])
+	}
+	if gotCommands[1] != "git checkout main" {
+		t.Fatalf("checkout command = %s", gotCommands[1])
+	}
+	if !strings.Contains(gotCommands[2], "pull --ff-only") {
+		t.Fatalf("pull command = %s", gotCommands[2])
+	}
+}
+
 func TestRunFailsBeforeComposeWhenRequiredEnvMissing(t *testing.T) {
 	dir := t.TempDir()
 	appDir := filepath.Join(dir, "checkout")

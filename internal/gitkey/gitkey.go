@@ -8,6 +8,7 @@ import (
 
 	"fastdeploy/internal/config"
 	"fastdeploy/internal/deploy"
+	"fastdeploy/internal/gitssh"
 )
 
 type Store struct {
@@ -76,7 +77,7 @@ func (s Store) Test(ctx context.Context, app, repo string) error {
 	if _, err := os.Stat(keyPath); err != nil {
 		return err
 	}
-	env := []string{"GIT_SSH_COMMAND=ssh -i " + keyPath + " -o IdentitiesOnly=yes"}
+	env := []string{"GIT_SSH_COMMAND=" + gitssh.Command(keyPath)}
 	if _, err := s.runner().Run(ctx, "", env, "git", "ls-remote", repo); err != nil {
 		return fmt.Errorf("git ls-remote: %w", err)
 	}

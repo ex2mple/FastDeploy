@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"fastdeploy/internal/agent"
 )
 
 func TestDeployRejectsUnknownOptionBeforeSSH(t *testing.T) {
@@ -141,6 +143,47 @@ func TestServerGitTestRequiresRepoWithoutProjectConfig(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "--repo is required") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestGitDeployKeySettingsURL(t *testing.T) {
+	for _, tc := range []struct {
+		repo string
+		want string
+	}{
+		{
+			repo: "git@github.com:example/shop.git",
+			want: "https://github.com/example/shop/settings/keys",
+		},
+		{
+			repo: "ssh://git@github.com/example/shop.git",
+			want: "https://github.com/example/shop/settings/keys",
+		},
+		{
+			repo: "https://github.com/example/shop.git",
+			want: "https://github.com/example/shop/settings/keys",
+		},
+	} {
+		if got := gitDeployKeySettingsURL(tc.repo); got != tc.want {
+			t.Fatalf("gitDeployKeySettingsURL(%q) = %q, want %q", tc.repo, got, tc.want)
+		}
+	}
+}
+
+func TestGitAccessFailureHelpIncludesActionableSteps(t *testing.T) {
+	help := gitAccessFailureHelp("root@example.com", agent.GitRequest{
+		App:  "shop",
+		Repo: "git@github.com:example/shop.git",
+	})
+	for _, want := range []string{
+		"Git access is not verified yet",
+		"fd server git-key show root@example.com --app shop",
+		"https://github.com/example/shop/settings/keys",
+		"fd server git-test root@example.com --app shop --repo git@github.com:example/shop.git",
+	} {
+		if !strings.Contains(help, want) {
+			t.Fatalf("help missing %q:\n%s", want, help)
+		}
 	}
 }
 

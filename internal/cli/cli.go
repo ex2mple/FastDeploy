@@ -38,7 +38,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		printHelp(stdout)
 		return 0
 	case "init":
-		if err := runInit(stdin, stdout); err != nil {
+		if err := runInit(args[1:], stdin, stdout); err != nil {
 			fmt.Fprintf(stderr, "fd init: %v\n", err)
 			return 1
 		}
@@ -144,7 +144,24 @@ func runServerGitKey(args []string, stdout io.Writer) error {
 	}
 	options.Host = host
 	agentCommand := "git-key-" + command
-	return invokeAgent(stdout, options, agent.Request{Command: agentCommand, Git: &git})
+	if command != "create" {
+		return invokeAgent(stdout, options, agent.Request{Command: agentCommand, Git: &git})
+	}
+	if git.Repo == "" {
+		if cfg, err := config.LoadProject(config.DefaultConfigFilename); err == nil && cfg.App.Name == git.App {
+			git.Repo = cfg.Source.Repo
+		}
+	}
+
+	resp, err := invokeAgentResponse(options, agent.Request{Command: agentCommand, Git: &git})
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		return errors.New(resp.Error)
+	}
+	printGitDeployKeyInstructions(stdout, host, git, strings.TrimSpace(resp.Message))
+	return nil
 }
 
 func runServerGitTest(args []string, stdout io.Writer) error {
@@ -153,32 +170,45 @@ func runServerGitTest(args []string, stdout io.Writer) error {
 		return err
 	}
 	options.Host = host
-	return invokeAgent(stdout, options, agent.Request{Command: "git-test", Git: &git})
+	resp, err := invokeAgentResponse(options, agent.Request{Command: "git-test", Git: &git})
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		return fmt.Errorf("%s\n\n%s", resp.Error, gitAccessFailureHelp(host, git))
+	}
+	fmt.Fprintf(stdout, "Git access verified for %s.\n", git.App)
+	return nil
 }
 
 // runInstall performs the lower-level server bootstrap. It is a package
 // variable so the wizard's flow can be unit-tested without a live SSH server.
 var runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool) (string, error) {
+	installOptions, err := buildServerInstallOptions(options, agentBinary, acmeEmail, setupSSHKey)
+	if err != nil {
+		return "", err
+	}
+	return fdserver.Install(context.Background(), installOptions)
+}
+
+func buildServerInstallOptions(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool) (fdserver.InstallOptions, error) {
 	setupPublicKey := ""
 	verifyIdentityFile := ""
 	if setupSSHKey {
 		identityFile, publicKey, err := fdserver.PrepareSetupKey(options.Host, options.IdentityFile)
 		if err != nil {
-			return "", err
+			return fdserver.InstallOptions{}, err
 		}
 		setupPublicKey = publicKey
 		verifyIdentityFile = identityFile
-		if options.IdentityFile == "" {
-			options.IdentityFile = identityFile
-		}
 	}
-	return fdserver.Install(context.Background(), fdserver.InstallOptions{
+	return fdserver.InstallOptions{
 		SSH:                options,
 		AgentBinary:        agentBinary,
 		ACMEEmail:          acmeEmail,
 		SetupPublicKey:     setupPublicKey,
 		VerifyIdentityFile: verifyIdentityFile,
-	})
+	}, nil
 }
 
 func writeInstallOutput(stdout io.Writer, output string) {
@@ -684,20 +714,7 @@ func planForTarget(targetName string) (config.Plan, ssh.Options, error) {
 }
 
 func invokeAgent(stdout io.Writer, options ssh.Options, req agent.Request) error {
-	if err := ensurePassword(&options); err != nil {
-		return err
-	}
-
-	var request bytes.Buffer
-	if err := agent.EncodeRequest(&request, req); err != nil {
-		return err
-	}
-
-	output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
-	if err != nil {
-		return err
-	}
-	response, err := agent.DecodeResponse(bytes.NewReader(output))
+	response, err := invokeAgentResponse(options, req)
 	if err != nil {
 		return err
 	}
@@ -708,6 +725,86 @@ func invokeAgent(stdout io.Writer, options ssh.Options, req agent.Request) error
 		fmt.Fprintln(stdout, response.Message)
 	}
 	return nil
+}
+
+func invokeAgentResponse(options ssh.Options, req agent.Request) (agent.Response, error) {
+	if err := ensurePassword(&options); err != nil {
+		return agent.Response{}, err
+	}
+
+	var request bytes.Buffer
+	if err := agent.EncodeRequest(&request, req); err != nil {
+		return agent.Response{}, err
+	}
+
+	output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
+	if err != nil {
+		return agent.Response{}, err
+	}
+	response, err := agent.DecodeResponse(bytes.NewReader(output))
+	if err != nil {
+		return agent.Response{}, err
+	}
+	return response, nil
+}
+
+func printGitDeployKeyInstructions(stdout io.Writer, host string, git agent.GitRequest, publicKey string) {
+	fmt.Fprintf(stdout, "Server-side Git deploy key created for app %q on %s.\n\n", git.App, host)
+	fmt.Fprintln(stdout, "Add this public key to the repository as a Deploy key:")
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, publicKey)
+	fmt.Fprintln(stdout)
+	if url := gitDeployKeySettingsURL(git.Repo); url != "" {
+		fmt.Fprintf(stdout, "GitHub shortcut: %s\n", url)
+	} else {
+		fmt.Fprintln(stdout, "GitHub: open the repository, then Settings -> Deploy keys -> Add deploy key.")
+	}
+	fmt.Fprintln(stdout, "Use read-only access unless this server must push to the repository.")
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, "Then verify access:")
+	if git.Repo != "" {
+		fmt.Fprintf(stdout, "  fd server git-test %s --app %s --repo %s\n", host, git.App, git.Repo)
+	} else {
+		fmt.Fprintf(stdout, "  fd server git-test %s --app %s --repo <git-url>\n", host, git.App)
+	}
+}
+
+func gitAccessFailureHelp(host string, git agent.GitRequest) string {
+	var builder strings.Builder
+	fmt.Fprintln(&builder, "Git access is not verified yet.")
+	fmt.Fprintln(&builder, "Check these items:")
+	fmt.Fprintf(&builder, "- Add the public key from `fd server git-key show %s --app %s` to the repository Deploy keys.\n", host, git.App)
+	fmt.Fprintf(&builder, "- Confirm the repo URL is correct: %s\n", git.Repo)
+	fmt.Fprintln(&builder, "- For GitHub, use repository Settings -> Deploy keys -> Add deploy key.")
+	if url := gitDeployKeySettingsURL(git.Repo); url != "" {
+		fmt.Fprintf(&builder, "- GitHub shortcut: %s\n", url)
+	}
+	fmt.Fprintf(&builder, "- The private key on the server is %s.\n", filepath.Join(config.DefaultServerRoot, "secrets", "git", git.App, "id_ed25519"))
+	fmt.Fprintf(&builder, "After fixing access, rerun: fd server git-test %s --app %s --repo %s", host, git.App, git.Repo)
+	return builder.String()
+}
+
+func gitDeployKeySettingsURL(repo string) string {
+	repo = strings.TrimSpace(repo)
+	repo = strings.TrimSuffix(repo, ".git")
+	switch {
+	case strings.HasPrefix(repo, "git@github.com:"):
+		path := strings.TrimPrefix(repo, "git@github.com:")
+		if strings.Count(path, "/") == 1 {
+			return "https://github.com/" + path + "/settings/keys"
+		}
+	case strings.HasPrefix(repo, "ssh://git@github.com/"):
+		path := strings.TrimPrefix(repo, "ssh://git@github.com/")
+		if strings.Count(path, "/") == 1 {
+			return "https://github.com/" + path + "/settings/keys"
+		}
+	case strings.HasPrefix(repo, "https://github.com/"):
+		path := strings.TrimPrefix(repo, "https://github.com/")
+		if strings.Count(path, "/") == 1 {
+			return "https://github.com/" + path + "/settings/keys"
+		}
+	}
+	return ""
 }
 
 func runInfo(stdout io.Writer) error {
@@ -764,12 +861,22 @@ func runInfo(stdout io.Writer) error {
 	return nil
 }
 
-func runInit(stdin io.Reader, stdout io.Writer) error {
+func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
+	options, err := parseInitArgs(args)
+	if err != nil {
+		return err
+	}
+
 	path := "fast-deploy.yaml"
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s already exists", path)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if options.Template != "" {
+		if err := ensureTemplateFilesCanBeWritten(frontendTemplateFiles(options.Template)); err != nil {
+			return err
+		}
 	}
 
 	reader := bufio.NewReader(stdin)
@@ -785,17 +892,26 @@ func runInit(stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	composeFile, err := promptDefault(reader, stdout, "Compose file", "docker-compose.yml")
-	if err != nil {
-		return err
-	}
-	service, err := prompt(reader, stdout, "HTTP service name")
-	if err != nil {
-		return err
-	}
-	port, err := promptDefault(reader, stdout, "HTTP service port", "3000")
-	if err != nil {
-		return err
+	composeFile := "docker-compose.yml"
+	service := "web"
+	port := "80"
+	build := "true"
+	pull := "never"
+	if options.Template == "" {
+		composeFile, err = promptDefault(reader, stdout, "Compose file", "docker-compose.yml")
+		if err != nil {
+			return err
+		}
+		service, err = prompt(reader, stdout, "HTTP service name")
+		if err != nil {
+			return err
+		}
+		port, err = promptDefault(reader, stdout, "HTTP service port", "3000")
+		if err != nil {
+			return err
+		}
+		build = "false"
+		pull = "missing"
 	}
 	domain, err := prompt(reader, stdout, "Public domain")
 	if err != nil {
@@ -838,19 +954,64 @@ compose:
   project: %s
   files:
     - %s
-  pull: missing
-  build: false
+  pull: %s
+  build: %s
   remove_orphans: true
 
 env:
   profile: production
-`, appName, host, appName, domain, service, port, repo, authMethod, appName, composeFile)
+`, appName, host, appName, domain, service, port, repo, authMethod, appName, composeFile, pull, build)
 
+	if options.Template != "" {
+		if err := writeFrontendTemplate(options.Template); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return err
 	}
+	if options.Template != "" {
+		paths := make([]string, 0, len(frontendTemplateFiles(options.Template)))
+		for _, file := range frontendTemplateFiles(options.Template) {
+			paths = append(paths, file.Path)
+		}
+		fmt.Fprintf(stdout, "Wrote %s\n", strings.Join(paths, ", "))
+	}
 	fmt.Fprintf(stdout, "Wrote %s\n", filepath.Clean(path))
 	return nil
+}
+
+type initOptions struct {
+	Template string
+}
+
+func parseInitArgs(args []string) (initOptions, error) {
+	var options initOptions
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-template" || arg == "--template":
+			if i+1 >= len(args) {
+				return initOptions{}, fmt.Errorf("%s requires a value", arg)
+			}
+			i++
+			options.Template = args[i]
+		case strings.HasPrefix(arg, "-template="):
+			options.Template = strings.TrimPrefix(arg, "-template=")
+		case strings.HasPrefix(arg, "--template="):
+			options.Template = strings.TrimPrefix(arg, "--template=")
+		default:
+			return initOptions{}, fmt.Errorf("unknown option %q", arg)
+		}
+	}
+	if options.Template != "" {
+		template, err := normalizeFrontendTemplate(options.Template)
+		if err != nil {
+			return initOptions{}, err
+		}
+		options.Template = template
+	}
+	return options, nil
 }
 
 func prompt(reader *bufio.Reader, stdout io.Writer, label string) (string, error) {
@@ -975,6 +1136,7 @@ func printHelp(stdout io.Writer) {
 
 Usage:
   fd init
+  fd init -template <angular|react|vue>
   fd info
   fd deploy [target]
   fd list <target>
@@ -990,7 +1152,7 @@ Usage:
   fd server install <host>
   fd server git-key create <host-or-server> --app <app>
   fd server git-key show <host-or-server> --app <app>
-  fd server git-test <host-or-server> --app <app>
+  fd server git-test <host-or-server> --app <app> [--repo <git-url>]
 
 Target commands (deploy, status, logs, restart, stop, list) accept:
   --ssh-user <user>  --ssh-port <port>  --identity-file <path>
@@ -1012,7 +1174,12 @@ Usage:
                            [--ssh-port N] [--identity-file F] [--acme-email E]
   fd server git-key create <host-or-server> --app <app>
   fd server git-key show <host-or-server> --app <app>
-  fd server git-test <host-or-server> --app <app>
+  fd server git-test <host-or-server> --app <app> [--repo <git-url>]
+
+Git deploy key flow:
+  1. Run git-key create and copy the printed public key.
+  2. Add it to your Git provider as a repository Deploy key.
+  3. Run git-test to verify that the server can read the repo.
 
 `)
 }

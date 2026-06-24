@@ -139,6 +139,8 @@ Make `fast-deploy` call the same code path.
 
 `fd init` is the project wizard. It creates or updates `fast-deploy.yaml` by asking for app name, targets, Git source, Compose files, routes, domain names, and TLS preference.
 
+`fd init -template <angular|react|vue>` is the static frontend shortcut. It still prompts for project-specific deployment values, but it writes the standard `Dockerfile`, `docker-compose.yml`, `nginx.conf`, `.dockerignore`, and `fast-deploy.yaml` for a production nginx-served SPA. The generated service is `web:80`, uses `compose.build: true`, and does not publish host ports.
+
 `fd server init <host-or-server>` is the server wizard. It should wrap the lower-level SSH bootstrap, Docker/Traefik install, SSH key setup, and Git deploy key flow. The user should not need to remember the advanced command sequence for normal use.
 
 `fd info` is local-only project information. `fd server info <host-or-server>` connects to the server and reports runtime health.
@@ -374,11 +376,12 @@ Use the same Compose file stack and project name as deploy.
 Build a vertical slice:
 
 1. `fd init` runs a guided wizard and writes a usable `fast-deploy.yaml`.
-2. `fd info` explains the generated local config.
-3. `fd server init root@example.com` can prepare an already reachable Ubuntu server and guide SSH key setup.
-4. `fd deploy production` can deploy a public Git repo over SSH using `targets.production`.
-5. Generated Traefik labels expose one route with Let's Encrypt HTTP challenge.
-6. `fd server info root@example.com`, `fd status production`, and `fd logs production` work.
-7. `fast-deploy deploy` behaves exactly like `fd deploy`.
+2. `fd init -template react` writes a usable static frontend scaffold without hand-written Docker, Compose, or nginx config.
+3. `fd info` explains the generated local config.
+4. `fd server init root@example.com` can prepare an already reachable Ubuntu server and guide SSH key setup.
+5. `fd deploy production` can deploy a public Git repo over SSH using `targets.production`.
+6. Generated Traefik labels expose one route with Let's Encrypt HTTP challenge.
+7. `fd server info root@example.com`, `fd status production`, and `fd logs production` work.
+8. `fast-deploy deploy` behaves exactly like `fd deploy`.
 
 After that, implement private repo deploy key automation inside `fd server init`.
