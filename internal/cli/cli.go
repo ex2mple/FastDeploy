@@ -884,6 +884,10 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	appName, err = normalizeInitAppName(appName)
+	if err != nil {
+		return err
+	}
 	host, err := prompt(reader, stdout, "Production SSH host")
 	if err != nil {
 		return err
@@ -979,6 +983,30 @@ env:
 	}
 	fmt.Fprintf(stdout, "Wrote %s\n", filepath.Clean(path))
 	return nil
+}
+
+func normalizeInitAppName(value string) (string, error) {
+	var builder strings.Builder
+	lastDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(value)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' {
+			builder.WriteRune(r)
+			lastDash = false
+			continue
+		}
+		if !lastDash {
+			builder.WriteByte('-')
+			lastDash = true
+		}
+	}
+	name := strings.Trim(builder.String(), "-._")
+	if len(name) > 63 {
+		name = strings.Trim(name[:63], "-._")
+	}
+	if name == "" {
+		return "", fmt.Errorf("app name must contain at least one letter or digit")
+	}
+	return name, nil
 }
 
 type initOptions struct {

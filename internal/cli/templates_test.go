@@ -81,6 +81,40 @@ func TestInitTemplateWritesFrontendScaffold(t *testing.T) {
 	}
 }
 
+func TestInitTemplateNormalizesAppName(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"Tesst App",
+		"root@example.com",
+		"git@github.com:example/test.git",
+		"test.example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init", "-template", "react"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+
+	cfg := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	for _, want := range []string{
+		"name: tesst-app",
+		"project: tesst-app-production",
+		"project: tesst-app",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("fast-deploy.yaml missing %q:\n%s", want, cfg)
+		}
+	}
+	if strings.Contains(cfg, "Tesst App") {
+		t.Fatalf("fast-deploy.yaml contains raw app name:\n%s", cfg)
+	}
+	if _, err := config.LoadProject(filepath.Join(dir, "fast-deploy.yaml")); err != nil {
+		t.Fatalf("generated fast-deploy.yaml is invalid: %v", err)
+	}
+}
+
 func readText(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
