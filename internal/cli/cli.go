@@ -104,7 +104,7 @@ func runServer(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err := ensurePassword(&options); err != nil {
 			return err
 		}
-		output, err := runInstall(options, agentBinary, acmeEmail, setupSSHKey)
+		output, err := runInstall(options, agentBinary, acmeEmail, setupSSHKey, stdout)
 		writeInstallOutput(stdout, output)
 		return err
 	case "info":
@@ -116,7 +116,8 @@ func runServer(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err := ensurePassword(&options); err != nil {
 			return err
 		}
-		output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"sh", "-lc", "fastdeployd version && docker compose -p fastdeploy-traefik -f /var/lib/fast-deploy/traefik/docker-compose.yml ps"}, nil)
+		fmt.Fprintf(stdout, "fd server info: connecting to %s\n", destinationLabel(options))
+		output, err := (ssh.Client{Options: options, Stderr: stdout}).Run(context.Background(), []string{"sh", "-lc", "fastdeployd version && docker compose -p fastdeploy-traefik -f /var/lib/fast-deploy/traefik/docker-compose.yml ps"}, nil)
 		if output != nil {
 			fmt.Fprint(stdout, string(output))
 		}
@@ -153,7 +154,7 @@ func runServerGitKey(args []string, stdout io.Writer) error {
 		}
 	}
 
-	resp, err := invokeAgentResponse(options, agent.Request{Command: agentCommand, Git: &git})
+	resp, err := invokeAgentResponseWithTrace(options, agent.Request{Command: agentCommand, Git: &git}, stdout)
 	if err != nil {
 		return err
 	}
@@ -170,7 +171,7 @@ func runServerGitTest(args []string, stdout io.Writer) error {
 		return err
 	}
 	options.Host = host
-	resp, err := invokeAgentResponse(options, agent.Request{Command: "git-test", Git: &git})
+	resp, err := invokeAgentResponseWithTrace(options, agent.Request{Command: "git-test", Git: &git}, stdout)
 	if err != nil {
 		return err
 	}
@@ -183,15 +184,15 @@ func runServerGitTest(args []string, stdout io.Writer) error {
 
 // runInstall performs the lower-level server bootstrap. It is a package
 // variable so the wizard's flow can be unit-tested without a live SSH server.
-var runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool) (string, error) {
-	installOptions, err := buildServerInstallOptions(options, agentBinary, acmeEmail, setupSSHKey)
+var runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool, trace io.Writer) (string, error) {
+	installOptions, err := buildServerInstallOptions(options, agentBinary, acmeEmail, setupSSHKey, trace)
 	if err != nil {
 		return "", err
 	}
 	return fdserver.Install(context.Background(), installOptions)
 }
 
-func buildServerInstallOptions(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool) (fdserver.InstallOptions, error) {
+func buildServerInstallOptions(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool, trace io.Writer) (fdserver.InstallOptions, error) {
 	setupPublicKey := ""
 	verifyIdentityFile := ""
 	if setupSSHKey {
@@ -208,6 +209,7 @@ func buildServerInstallOptions(options ssh.Options, agentBinary, acmeEmail strin
 		ACMEEmail:          acmeEmail,
 		SetupPublicKey:     setupPublicKey,
 		VerifyIdentityFile: verifyIdentityFile,
+		Trace:              trace,
 	}, nil
 }
 
@@ -291,7 +293,7 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	fmt.Fprintln(stdout, "\nInstalling FastDeploy runtime (Docker, Traefik, agent)...")
-	output, err := runInstall(options, agentBinary, acmeEmail, setupSSHKey)
+	output, err := runInstall(options, agentBinary, acmeEmail, setupSSHKey, stdout)
 	writeInstallOutput(stdout, output)
 	if err != nil {
 		return err
@@ -714,11 +716,7 @@ func planForTarget(targetName string) (config.Plan, ssh.Options, error) {
 }
 
 func invokeAgent(stdout io.Writer, options ssh.Options, req agent.Request) error {
-	var trace io.Writer
-	if req.Command == "deploy" {
-		trace = stdout
-	}
-	response, err := invokeAgentResponseWithTrace(options, req, trace)
+	response, err := invokeAgentResponseWithTrace(options, req, stdout)
 	if err != nil {
 		return err
 	}
@@ -745,6 +743,9 @@ func invokeAgentResponseWithTrace(options ssh.Options, req agent.Request, trace 
 		return agent.Response{}, err
 	}
 
+	if trace != nil {
+		fmt.Fprintf(trace, "fd %s: connecting to %s\n", req.Command, destinationLabel(options))
+	}
 	output, err := (ssh.Client{Options: options, Stderr: trace}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
 	return decodeAgentResponse(output, err)
 }

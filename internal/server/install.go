@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,9 +21,11 @@ type InstallOptions struct {
 	ACMEEmail          string
 	SetupPublicKey     string
 	VerifyIdentityFile string
+	Trace              io.Writer
 }
 
 func Install(ctx context.Context, opts InstallOptions) (string, error) {
+	tracef(opts.Trace, "server install %s: validating local agent binary", destinationLabel(opts.SSH))
 	if opts.AgentBinary == "" {
 		path, err := ResolveAgentBinary()
 		if err != nil {
@@ -39,11 +42,13 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 		return "", err
 	}
 	script := BuildInstallScript(binary, opts.ACMEEmail, opts.SetupPublicKey)
-	output, err := (ssh.Client{Options: opts.SSH}).Run(ctx, []string{"sh", "-s"}, []byte(script))
+	tracef(opts.Trace, "server install %s: connecting and running bootstrap", destinationLabel(opts.SSH))
+	output, err := (ssh.Client{Options: opts.SSH, Stderr: opts.Trace}).Run(ctx, []string{"sh", "-s"}, []byte(script))
 	if err != nil {
 		return string(output), err
 	}
 	if opts.VerifyIdentityFile != "" {
+		tracef(opts.Trace, "server install %s: verifying key-based SSH access", destinationLabel(opts.SSH))
 		verify := opts.SSH
 		verify.IdentityFile = opts.VerifyIdentityFile
 		verify.AskPass = false
@@ -51,11 +56,26 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 		// auth; otherwise ssh could silently fall back to the password and mask a
 		// broken authorized_keys install.
 		verify.Password = ""
-		if _, err := (ssh.Client{Options: verify}).Run(ctx, []string{"fastdeployd", "version"}, nil); err != nil {
+		if _, err := (ssh.Client{Options: verify, Stderr: opts.Trace}).Run(ctx, []string{"fastdeployd", "version"}, nil); err != nil {
 			return string(output), fmt.Errorf("verify key auth: %w", err)
 		}
 	}
+	tracef(opts.Trace, "server install %s: complete", destinationLabel(opts.SSH))
 	return string(output), nil
+}
+
+func tracef(writer io.Writer, format string, args ...any) {
+	if writer == nil {
+		return
+	}
+	fmt.Fprintf(writer, format+"\n", args...)
+}
+
+func destinationLabel(options ssh.Options) string {
+	if options.User != "" && !strings.Contains(options.Host, "@") {
+		return options.User + "@" + options.Host
+	}
+	return options.Host
 }
 
 // validateLinuxAgentBinary rejects an agent binary that is not a Linux ELF
@@ -114,6 +134,7 @@ AGENT_PATH=/usr/local/bin/fastdeployd
 ACME_EMAIL=%s
 SETUP_PUBLIC_KEY=%s
 
+echo "server install: checking privileges" >&2
 if [ "$(id -u)" -eq 0 ]; then
   SUDO=
 elif command -v sudo >/dev/null 2>&1; then
@@ -128,6 +149,7 @@ else
   exit 1
 fi
 
+echo "server install: checking operating system" >&2
 if [ -r /etc/os-release ]; then
   . /etc/os-release
 else
@@ -149,6 +171,7 @@ case "${ID:-}" in
 esac
 
 if ! command -v docker >/dev/null 2>&1; then
+  echo "server install: installing Docker Engine and Compose plugin" >&2
   $SUDO apt-get update
   $SUDO apt-get install -y ca-certificates curl gnupg
   $SUDO install -m 0755 -d /etc/apt/keyrings
@@ -158,28 +181,36 @@ if ! command -v docker >/dev/null 2>&1; then
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/${ID} ${VERSION_CODENAME} stable" | $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
   $SUDO apt-get update
   $SUDO apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+else
+  echo "server install: Docker already installed" >&2
 fi
 
+echo "server install: verifying Docker Compose" >&2
 $SUDO docker compose version >/dev/null
 
+echo "server install: preparing FastDeploy directories" >&2
 $SUDO install -d -m 0755 "$FASTDEPLOY_ROOT/apps" "$FASTDEPLOY_ROOT/env" "$FASTDEPLOY_ROOT/generated" "$FASTDEPLOY_ROOT/secrets" "$FASTDEPLOY_ROOT/state" "$FASTDEPLOY_ROOT/traefik/dynamic"
 $SUDO touch "$FASTDEPLOY_ROOT/traefik/acme.json"
 $SUDO chmod 0600 "$FASTDEPLOY_ROOT/traefik/acme.json"
 
+echo "server install: ensuring Docker network $PROXY_NETWORK" >&2
 $SUDO docker network inspect "$PROXY_NETWORK" >/dev/null 2>&1 || $SUDO docker network create "$PROXY_NETWORK" >/dev/null
 
+echo "server install: installing fastdeployd agent" >&2
 base64 -d <<'FASTDEPLOY_AGENT' | $SUDO tee "$AGENT_PATH" >/dev/null
 %s
 FASTDEPLOY_AGENT
 $SUDO chmod 0755 "$AGENT_PATH"
 
 if [ -n "$SETUP_PUBLIC_KEY" ]; then
+  echo "server install: installing SSH key" >&2
   install -d -m 0700 "$HOME/.ssh"
   touch "$HOME/.ssh/authorized_keys"
   chmod 0600 "$HOME/.ssh/authorized_keys"
   grep -qxF "$SETUP_PUBLIC_KEY" "$HOME/.ssh/authorized_keys" || printf '%%s\n' "$SETUP_PUBLIC_KEY" >> "$HOME/.ssh/authorized_keys"
 fi
 
+echo "server install: writing Traefik configuration" >&2
 $SUDO tee "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" >/dev/null <<FASTDEPLOY_TRAEFIK
 services:
   traefik:
@@ -216,7 +247,9 @@ networks:
     external: true
 FASTDEPLOY_TRAEFIK
 
+echo "server install: starting Traefik" >&2
 $SUDO docker compose -p fastdeploy-traefik -f "$FASTDEPLOY_ROOT/traefik/docker-compose.yml" up -d
+echo "server install: verifying fastdeployd" >&2
 "$AGENT_PATH" version
 echo "FastDeploy server install complete"
 `, config.DefaultServerRoot, config.DefaultProxyNetwork, shellValue(acmeEmail), shellValue(setupPublicKey), chunkBase64(encoded), acmeEmailFlag)

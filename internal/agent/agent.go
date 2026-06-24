@@ -126,7 +126,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Plan == nil {
 			return Response{OK: false, Error: "plan is required"}
 		}
-		status, err := deploy.Status(ctx, *req.Plan, deploy.Options{})
+		status, err := deploy.Status(ctx, *req.Plan, deploy.Options{Trace: trace})
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
@@ -135,7 +135,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Plan == nil {
 			return Response{OK: false, Error: "plan is required"}
 		}
-		logs, err := deploy.Logs(ctx, *req.Plan, deploy.Options{}, "100")
+		logs, err := deploy.Logs(ctx, *req.Plan, deploy.Options{Trace: trace}, "100")
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
@@ -144,7 +144,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Plan == nil {
 			return Response{OK: false, Error: "plan is required"}
 		}
-		output, err := deploy.List(ctx, *req.Plan, deploy.Options{})
+		output, err := deploy.List(ctx, *req.Plan, deploy.Options{Trace: trace})
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
@@ -153,7 +153,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Plan == nil {
 			return Response{OK: false, Error: "plan is required"}
 		}
-		output, err := deploy.Restart(ctx, *req.Plan, deploy.Options{})
+		output, err := deploy.Restart(ctx, *req.Plan, deploy.Options{Trace: trace})
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
@@ -162,7 +162,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Plan == nil {
 			return Response{OK: false, Error: "plan is required"}
 		}
-		output, err := deploy.Stop(ctx, *req.Plan, deploy.Options{})
+		output, err := deploy.Stop(ctx, *req.Plan, deploy.Options{Trace: trace})
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
@@ -199,7 +199,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Git == nil {
 			return Response{OK: false, Error: "git payload is required"}
 		}
-		publicKey, err := (gitkey.Store{}).Create(ctx, req.Git.App)
+		publicKey, err := (gitkey.Store{Runner: deploy.OSRunner{Trace: trace}}).Create(ctx, req.Git.App)
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
@@ -217,7 +217,7 @@ func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response
 		if req.Git == nil {
 			return Response{OK: false, Error: "git payload is required"}
 		}
-		if err := (gitkey.Store{}).Test(ctx, req.Git.App, req.Git.Repo); err != nil {
+		if err := (gitkey.Store{Runner: deploy.OSRunner{Trace: trace}}).Test(ctx, req.Git.App, req.Git.Repo); err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}
 		return Response{OK: true, Message: fmt.Sprintf("git access OK for %s", req.Git.App)}

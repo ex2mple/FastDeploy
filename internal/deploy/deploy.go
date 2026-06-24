@@ -44,7 +44,7 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 		root = config.DefaultServerRoot
 	}
 	if opts.Runner == nil {
-		opts.Runner = OSRunner{}
+		opts.Runner = OSRunner{Trace: opts.Trace, TraceStdout: true}
 	}
 	now := opts.Now
 	if now == nil {
@@ -141,7 +141,7 @@ func Status(ctx context.Context, plan config.Plan, opts Options) (string, error)
 		root = config.DefaultServerRoot
 	}
 	if opts.Runner == nil {
-		opts.Runner = OSRunner{}
+		opts.Runner = OSRunner{Trace: opts.Trace}
 	}
 	if err := validatePlan(plan); err != nil {
 		return "", err
@@ -168,7 +168,7 @@ func Logs(ctx context.Context, plan config.Plan, opts Options, tail string) (str
 		root = config.DefaultServerRoot
 	}
 	if opts.Runner == nil {
-		opts.Runner = OSRunner{}
+		opts.Runner = OSRunner{Trace: opts.Trace}
 	}
 	if err := validatePlan(plan); err != nil {
 		return "", err
@@ -367,7 +367,7 @@ func composeCommand(ctx context.Context, plan config.Plan, opts Options, command
 		root = config.DefaultServerRoot
 	}
 	if opts.Runner == nil {
-		opts.Runner = OSRunner{}
+		opts.Runner = OSRunner{Trace: opts.Trace}
 	}
 	if err := validatePlan(plan); err != nil {
 		return "", err

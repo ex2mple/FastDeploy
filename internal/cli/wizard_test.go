@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,7 +91,7 @@ compose:
 	var capturedSetupKey bool
 	var capturedACME string
 	restoreInstall := runInstall
-	runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool) (string, error) {
+	runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool, trace io.Writer) (string, error) {
 		captured = options
 		capturedSetupKey = setupSSHKey
 		capturedACME = acmeEmail
@@ -140,7 +141,7 @@ func TestServerInitWizardNoProjectPrintsInitHint(t *testing.T) {
 	chdir(t, t.TempDir())
 
 	restoreInstall := runInstall
-	runInstall = func(ssh.Options, string, string, bool) (string, error) {
+	runInstall = func(ssh.Options, string, string, bool, io.Writer) (string, error) {
 		return "", nil
 	}
 	defer func() { runInstall = restoreInstall }()
@@ -162,7 +163,7 @@ func TestBuildServerInstallOptionsDoesNotUseGeneratedSetupKeyForFirstConnection(
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	options, err := buildServerInstallOptions(ssh.Options{Host: "root@example.com"}, "/tmp/fastdeployd", "ops@example.com", true)
+	options, err := buildServerInstallOptions(ssh.Options{Host: "root@example.com"}, "/tmp/fastdeployd", "ops@example.com", true, nil)
 	if err != nil {
 		t.Fatalf("buildServerInstallOptions() error = %v", err)
 	}
@@ -191,7 +192,7 @@ func TestBuildServerInstallOptionsPreservesExplicitIdentityForFirstConnection(t 
 	options, err := buildServerInstallOptions(ssh.Options{
 		Host:         "root@example.com",
 		IdentityFile: identityFile,
-	}, "/tmp/fastdeployd", "ops@example.com", true)
+	}, "/tmp/fastdeployd", "ops@example.com", true, nil)
 	if err != nil {
 		t.Fatalf("buildServerInstallOptions() error = %v", err)
 	}

@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 )
 
-type OSRunner struct{}
+type OSRunner struct {
+	Trace       io.Writer
+	TraceStdout bool
+}
 
-func (OSRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
+func (r OSRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if dir != "" {
 		cmd.Dir = dir
@@ -19,8 +23,17 @@ func (OSRunner) Run(ctx context.Context, dir string, env []string, name string, 
 		cmd.Env = append(cmd.Environ(), env...)
 	}
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	if r.Trace != nil {
+		if r.TraceStdout {
+			cmd.Stdout = io.MultiWriter(&stdout, r.Trace)
+		} else {
+			cmd.Stdout = &stdout
+		}
+		cmd.Stderr = io.MultiWriter(&stderr, r.Trace)
+	} else {
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+	}
 	if err := cmd.Run(); err != nil {
 		if stderr.Len() > 0 {
 			return stdout.String(), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))

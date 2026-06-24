@@ -25,6 +25,9 @@ func TestBuildInstallScriptIncludesRuntimeSteps(t *testing.T) {
 	assertContains(t, script, "ssh-ed25519 AAAA test")
 	assertContains(t, script, "/usr/local/bin/fastdeployd")
 	assertContains(t, script, base64.StdEncoding.EncodeToString([]byte("agent-binary")))
+	assertContains(t, script, "server install: checking privileges")
+	assertContains(t, script, "server install: installing fastdeployd agent")
+	assertContains(t, script, "server install: starting Traefik")
 }
 
 func TestBuildInstallScriptOmitsACMEEmailWhenUnset(t *testing.T) {
