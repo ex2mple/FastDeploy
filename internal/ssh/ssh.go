@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -34,6 +35,7 @@ type Options struct {
 type Client struct {
 	Options Options
 	Binary  string
+	Stderr  io.Writer
 }
 
 func (c Client) Run(ctx context.Context, remoteArgs []string, stdin []byte) ([]byte, error) {
@@ -58,7 +60,11 @@ func (c Client) Run(ctx context.Context, remoteArgs []string, stdin []byte) ([]b
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	if c.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(&stderr, c.Stderr)
+	} else {
+		cmd.Stderr = &stderr
+	}
 
 	if err := cmd.Run(); err != nil {
 		if stderr.Len() > 0 {

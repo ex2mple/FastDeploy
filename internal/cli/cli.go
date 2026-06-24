@@ -714,7 +714,11 @@ func planForTarget(targetName string) (config.Plan, ssh.Options, error) {
 }
 
 func invokeAgent(stdout io.Writer, options ssh.Options, req agent.Request) error {
-	response, err := invokeAgentResponse(options, req)
+	var trace io.Writer
+	if req.Command == "deploy" {
+		trace = stdout
+	}
+	response, err := invokeAgentResponseWithTrace(options, req, trace)
 	if err != nil {
 		return err
 	}
@@ -728,6 +732,10 @@ func invokeAgent(stdout io.Writer, options ssh.Options, req agent.Request) error
 }
 
 func invokeAgentResponse(options ssh.Options, req agent.Request) (agent.Response, error) {
+	return invokeAgentResponseWithTrace(options, req, nil)
+}
+
+func invokeAgentResponseWithTrace(options ssh.Options, req agent.Request, trace io.Writer) (agent.Response, error) {
 	if err := ensurePassword(&options); err != nil {
 		return agent.Response{}, err
 	}
@@ -737,7 +745,7 @@ func invokeAgentResponse(options ssh.Options, req agent.Request) (agent.Response
 		return agent.Response{}, err
 	}
 
-	output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
+	output, err := (ssh.Client{Options: options, Stderr: trace}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
 	return decodeAgentResponse(output, err)
 }
 

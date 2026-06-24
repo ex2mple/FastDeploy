@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,7 @@ type Options struct {
 	Root   string
 	Runner CommandRunner
 	Now    func() time.Time
+	Trace  io.Writer
 }
 
 type Summary struct {
@@ -52,6 +54,7 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 	if err := validatePlan(plan); err != nil {
 		return Summary{}, err
 	}
+	tracef(opts.Trace, "deploy %s/%s: preparing", plan.App.Name, plan.Target.Name)
 
 	paths := buildPaths(root, plan)
 	for _, dir := range []string{paths.StateDir, paths.GeneratedDir, filepath.Dir(paths.EnvProfile), filepath.Dir(paths.SecretOverlay), filepath.Dir(paths.TraefikPlaceholder)} {
@@ -60,22 +63,26 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 		}
 	}
 
+	tracef(opts.Trace, "deploy %s/%s: acquiring lock", plan.App.Name, plan.Target.Name)
 	lock, err := acquireLock(paths.Lock)
 	if err != nil {
 		return Summary{}, err
 	}
 	defer lock.release()
 
+	tracef(opts.Trace, "deploy %s/%s: syncing repository", plan.App.Name, plan.Target.Name)
 	if err := syncRepo(ctx, opts.Runner, root, plan); err != nil {
 		return Summary{}, err
 	}
 
 	composeRoot := composeRoot(plan)
+	tracef(opts.Trace, "deploy %s/%s: loading Compose files", plan.App.Name, plan.Target.Name)
 	project, err := loadComposeProject(composeRoot, plan.Compose.Files)
 	if err != nil {
 		return Summary{}, err
 	}
 
+	tracef(opts.Trace, "deploy %s/%s: loading environment", plan.App.Name, plan.Target.Name)
 	envValues, err := loadEnv(paths.EnvProfile, paths.SecretOverlay)
 	if err != nil {
 		return Summary{}, err
@@ -87,6 +94,7 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 		return Summary{}, err
 	}
 
+	tracef(opts.Trace, "deploy %s/%s: generating Compose override", plan.App.Name, plan.Target.Name)
 	override, err := fdcompose.GenerateOverride(plan, project, paths.GeneratedEnv)
 	if err != nil {
 		return Summary{}, err
@@ -95,7 +103,7 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 		return Summary{}, err
 	}
 
-	if err := runCompose(ctx, opts.Runner, composeRoot, plan, paths.Override); err != nil {
+	if err := runCompose(ctx, opts.Runner, composeRoot, plan, paths.Override, opts.Trace); err != nil {
 		return Summary{}, err
 	}
 
@@ -116,7 +124,15 @@ func Run(ctx context.Context, plan config.Plan, opts Options) (Summary, error) {
 	if err := atomicWrite(paths.State, append(data, '\n'), 0o644); err != nil {
 		return Summary{}, err
 	}
+	tracef(opts.Trace, "deploy %s/%s: complete", plan.App.Name, plan.Target.Name)
 	return summary, nil
+}
+
+func tracef(writer io.Writer, format string, args ...any) {
+	if writer == nil {
+		return
+	}
+	fmt.Fprintf(writer, format+"\n", args...)
 }
 
 func Status(ctx context.Context, plan config.Plan, opts Options) (string, error) {
@@ -307,20 +323,23 @@ func loadComposeProject(root string, files []string) (fdcompose.Project, error) 
 	return merged, nil
 }
 
-func runCompose(ctx context.Context, runner CommandRunner, workDir string, plan config.Plan, overridePath string) error {
+func runCompose(ctx context.Context, runner CommandRunner, workDir string, plan config.Plan, overridePath string, trace io.Writer) error {
 	base := composeBaseArgs(plan, overridePath)
 	if plan.Compose.Pull != "never" {
+		tracef(trace, "deploy %s/%s: docker compose pull", plan.App.Name, plan.Target.Name)
 		args := append(append([]string{}, base...), "pull", "--policy", plan.Compose.Pull)
 		if _, err := runner.Run(ctx, workDir, nil, "docker", args...); err != nil {
 			return fmt.Errorf("docker compose pull: %w", err)
 		}
 	}
 	if plan.Compose.Build {
+		tracef(trace, "deploy %s/%s: docker compose build", plan.App.Name, plan.Target.Name)
 		args := append(append([]string{}, base...), "build")
 		if _, err := runner.Run(ctx, workDir, nil, "docker", args...); err != nil {
 			return fmt.Errorf("docker compose build: %w", err)
 		}
 	}
+	tracef(trace, "deploy %s/%s: docker compose up", plan.App.Name, plan.Target.Name)
 	up := append(append([]string{}, base...), "up", "-d")
 	if plan.Compose.RemoveOrphans {
 		up = append(up, "--remove-orphans")

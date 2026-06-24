@@ -61,7 +61,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	resp := Handle(context.Background(), req)
+	resp := HandleWithTrace(context.Background(), req, stderr)
 	writeResponse(stdout, resp)
 	if !resp.OK {
 		return 1
@@ -95,6 +95,10 @@ func EncodeRequest(writer io.Writer, req Request) error {
 }
 
 func Handle(ctx context.Context, req Request) Response {
+	return HandleWithTrace(ctx, req, nil)
+}
+
+func HandleWithTrace(ctx context.Context, req Request, trace io.Writer) Response {
 	switch req.Command {
 	case "ping":
 		return Response{OK: true, Message: "pong"}
@@ -110,7 +114,7 @@ func Handle(ctx context.Context, req Request) Response {
 		if req.Plan == nil {
 			return Response{OK: false, Error: "plan is required"}
 		}
-		summary, err := deploy.Run(ctx, *req.Plan, deploy.Options{})
+		summary, err := deploy.Run(ctx, *req.Plan, deploy.Options{Trace: trace})
 		if err != nil {
 			return Response{OK: false, Error: err.Error()}
 		}

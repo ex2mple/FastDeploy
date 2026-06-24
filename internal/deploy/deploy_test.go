@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -49,11 +50,13 @@ func TestRunDeploysPublicRepoAndWritesGeneratedFiles(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "secrets", "env", "shop", "production.env"), "SESSION_SECRET=secret\n")
 	runner := &fakeRunner{}
 	plan := testPlan(appDir)
+	var trace bytes.Buffer
 
 	summary, err := Run(context.Background(), plan, Options{
 		Root:   dir,
 		Runner: runner,
 		Now:    func() time.Time { return time.Date(2026, 6, 24, 1, 2, 3, 0, time.UTC) },
+		Trace:  &trace,
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -90,6 +93,17 @@ func TestRunDeploysPublicRepoAndWritesGeneratedFiles(t *testing.T) {
 	}
 	if !reflect.DeepEqual(gotCommands, wantCommands) {
 		t.Fatalf("commands = %#v, want %#v", gotCommands, wantCommands)
+	}
+	for _, want := range []string{
+		"deploy shop/production: preparing",
+		"deploy shop/production: syncing repository",
+		"deploy shop/production: docker compose pull",
+		"deploy shop/production: docker compose up",
+		"deploy shop/production: complete",
+	} {
+		if !strings.Contains(trace.String(), want) {
+			t.Fatalf("trace missing %q:\n%s", want, trace.String())
+		}
 	}
 }
 
