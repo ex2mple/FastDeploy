@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,6 +185,29 @@ func TestGitAccessFailureHelpIncludesActionableSteps(t *testing.T) {
 		if !strings.Contains(help, want) {
 			t.Fatalf("help missing %q:\n%s", want, help)
 		}
+	}
+}
+
+func TestDecodeAgentResponseUsesStructuredErrorFromFailedSSHCommand(t *testing.T) {
+	response, err := decodeAgentResponse(
+		[]byte(`{"ok":false,"error":"git clone failed: repository not found"}`),
+		errors.New("exit status 1"),
+	)
+	if err != nil {
+		t.Fatalf("decodeAgentResponse() error = %v", err)
+	}
+	if response.OK {
+		t.Fatal("response.OK = true, want false")
+	}
+	if response.Error != "git clone failed: repository not found" {
+		t.Fatalf("response.Error = %q", response.Error)
+	}
+}
+
+func TestDecodeAgentResponseKeepsTransportErrorWhenOutputIsNotStructured(t *testing.T) {
+	_, err := decodeAgentResponse([]byte("not json"), errors.New("exit status 255: permission denied"))
+	if err == nil || err.Error() != "exit status 255: permission denied" {
+		t.Fatalf("decodeAgentResponse() error = %v", err)
 	}
 }
 

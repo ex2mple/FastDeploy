@@ -738,14 +738,18 @@ func invokeAgentResponse(options ssh.Options, req agent.Request) (agent.Response
 	}
 
 	output, err := (ssh.Client{Options: options}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
-	if err != nil {
-		return agent.Response{}, err
+	return decodeAgentResponse(output, err)
+}
+
+func decodeAgentResponse(output []byte, runErr error) (agent.Response, error) {
+	response, decodeErr := agent.DecodeResponse(bytes.NewReader(output))
+	if decodeErr == nil {
+		return response, nil
 	}
-	response, err := agent.DecodeResponse(bytes.NewReader(output))
-	if err != nil {
-		return agent.Response{}, err
+	if runErr != nil {
+		return agent.Response{}, runErr
 	}
-	return response, nil
+	return agent.Response{}, decodeErr
 }
 
 func printGitDeployKeyInstructions(stdout io.Writer, host string, git agent.GitRequest, publicKey string) {
