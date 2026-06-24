@@ -101,6 +101,7 @@ func TestSyncRepoUsesServerSSHKeyForCloneFetchAndPull(t *testing.T) {
 	plan.Source.Auth.Method = "server_ssh_key"
 	keyPath := filepath.Join(dir, "secrets", "git", "shop", "id_ed25519")
 	knownHostsPath := filepath.Join(dir, "secrets", "git", "shop", "known_hosts")
+	writeFile(t, keyPath, "private key\n")
 
 	cloneRunner := &fakeRunner{}
 	clonePlan := plan
@@ -154,6 +155,28 @@ func TestSyncRepoUsesServerSSHKeyForCloneFetchAndPull(t *testing.T) {
 	}
 	if !strings.Contains(gotCommands[2], "pull --ff-only") {
 		t.Fatalf("pull command = %s", gotCommands[2])
+	}
+}
+
+func TestSyncRepoExplainsMissingServerSSHKey(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	plan := testPlan(appDir)
+	plan.Source.Repo = "git@github.com:example/shop.git"
+	plan.Source.Auth.Method = "server_ssh_key"
+
+	err := syncRepo(context.Background(), &fakeRunner{}, dir, plan)
+	if err == nil {
+		t.Fatal("syncRepo() error = nil, want missing key error")
+	}
+	for _, want := range []string{
+		`server SSH deploy key for app "shop" is missing`,
+		"fd server git-key create my-vps --app shop",
+		"fd server git-test my-vps --app shop --repo git@github.com:example/shop.git",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error missing %q:\n%s", want, err)
+		}
 	}
 }
 

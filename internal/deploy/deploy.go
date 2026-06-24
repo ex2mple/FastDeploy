@@ -226,6 +226,9 @@ func validatePlan(plan config.Plan) error {
 }
 
 func syncRepo(ctx context.Context, runner CommandRunner, root string, plan config.Plan) error {
+	if err := ensureServerSSHKey(root, plan); err != nil {
+		return err
+	}
 	if _, err := os.Stat(filepath.Join(plan.Target.AppDir, ".git")); os.IsNotExist(err) {
 		if err := os.MkdirAll(filepath.Dir(plan.Target.AppDir), 0o755); err != nil {
 			return err
@@ -253,13 +256,36 @@ func syncRepo(ctx context.Context, runner CommandRunner, root string, plan confi
 	return nil
 }
 
+func ensureServerSSHKey(root string, plan config.Plan) error {
+	if plan.Source.Auth.Method != "server_ssh_key" {
+		return nil
+	}
+	keyPath := serverSSHKeyPath(root, plan.App.Name)
+	if _, err := os.Stat(keyPath); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check server SSH deploy key: %w", err)
+	}
+
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "server SSH deploy key for app %q is missing at %s\n\n", plan.App.Name, keyPath)
+	fmt.Fprintf(&builder, "Create it on the server:\n  fd server git-key create %s --app %s\n\n", plan.Target.Host, plan.App.Name)
+	fmt.Fprintln(&builder, "Add the printed public key to the repository as a Deploy key.")
+	fmt.Fprintf(&builder, "Then verify access:\n  fd server git-test %s --app %s --repo %s", plan.Target.Host, plan.App.Name, plan.Source.Repo)
+	return fmt.Errorf("%s", builder.String())
+}
+
 func gitArgs(plan config.Plan, root string, args ...string) []string {
 	args = append([]string(nil), args...)
 	if plan.Source.Auth.Method != "server_ssh_key" {
 		return args
 	}
-	keyPath := filepath.Join(root, "secrets", "git", plan.App.Name, "id_ed25519")
+	keyPath := serverSSHKeyPath(root, plan.App.Name)
 	return append([]string{"-c", "core.sshCommand=" + gitssh.Command(keyPath)}, args...)
+}
+
+func serverSSHKeyPath(root, app string) string {
+	return filepath.Join(root, "secrets", "git", app, "id_ed25519")
 }
 
 func loadComposeProject(root string, files []string) (fdcompose.Project, error) {
