@@ -1,6 +1,7 @@
 .gocache/
 .gomodcache/
 .codegraph/
+docs/superpowers/
 .DS_Store
 .idea/
 
