@@ -12,6 +12,7 @@ import (
 	"fastdeploy/internal/deploy"
 	"fastdeploy/internal/envstore"
 	"fastdeploy/internal/gitkey"
+	"fastdeploy/internal/version"
 )
 
 const ProtocolVersion = 1
@@ -47,7 +48,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "version", "--version":
-			fmt.Fprintf(stdout, "fastdeployd protocol=%d\n", ProtocolVersion)
+			fmt.Fprintf(stdout, "fastdeployd %s protocol=%d\n", version.Build(), ProtocolVersion)
 			return 0
 		case "help", "--help", "-h":
 			printHelp(stdout)

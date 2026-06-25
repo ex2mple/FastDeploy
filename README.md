@@ -97,6 +97,32 @@ The equivalent long command must work too:
 fast-deploy deploy production
 ```
 
+## Build
+
+Build the local CLI aliases and the Linux server agent:
+
+```bash
+make build
+```
+
+This writes:
+
+- `bin/fd`
+- `bin/fast-deploy`
+- `bin/fastdeployd` for `linux/amd64`
+
+Override release metadata when needed:
+
+```bash
+VERSION=v0.1.0 make build
+```
+
+Install the rebuilt server agent:
+
+```bash
+bin/fd server install root@example.com --agent-binary bin/fastdeployd
+```
+
 ## Example `fast-deploy.yaml`
 
 ```yaml

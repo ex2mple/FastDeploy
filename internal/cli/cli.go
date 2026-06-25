@@ -17,6 +17,7 @@ import (
 	"fastdeploy/internal/config"
 	fdserver "fastdeploy/internal/server"
 	"fastdeploy/internal/ssh"
+	"fastdeploy/internal/version"
 )
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -36,6 +37,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "help", "--help", "-h":
 		printHelp(stdout)
+		return 0
+	case "version", "--version":
+		fmt.Fprintf(stdout, "fd %s protocol=%d\n", version.Build(), agent.ProtocolVersion)
 		return 0
 	case "init":
 		if err := runInit(args[1:], stdin, stdout); err != nil {

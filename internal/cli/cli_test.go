@@ -22,6 +22,19 @@ func TestDeployRejectsUnknownOptionBeforeSSH(t *testing.T) {
 	}
 }
 
+func TestVersionPrintsBuildMetadata(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"version"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"fd version=", "commit=", "built=", "protocol="} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stdout missing %q: %q", want, stdout.String())
+		}
+	}
+}
+
 func TestDeployLoadsConfigBeforeSSH(t *testing.T) {
 	dir := t.TempDir()
 	oldWD, err := os.Getwd()

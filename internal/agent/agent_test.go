@@ -69,6 +69,19 @@ func TestMainPing(t *testing.T) {
 	}
 }
 
+func TestMainVersionPrintsBuildMetadata(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"version"}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"fastdeployd version=", "commit=", "built=", "protocol="} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stdout missing %q: %q", want, stdout.String())
+		}
+	}
+}
+
 func TestHandleGitKeyRequiresPayload(t *testing.T) {
 	resp := Handle(context.Background(), Request{Protocol: ProtocolVersion, Command: "git-key-show"})
 	if resp.OK || resp.Error != "git payload is required" {
