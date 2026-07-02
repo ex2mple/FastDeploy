@@ -57,6 +57,7 @@ func (s styler) dim(text string) string { return s.wrap(ansiDim, text) }
 // note renders an indented explanation of what a step does and why.
 func (s styler) note(text string) string { return s.wrap(ansiDim, "    "+text) }
 
-func stepf(w io.Writer, s styler, format string, a ...any) {
+// stepf writes a styled "==> " progress line, formatting the message inline.
+func (s styler) stepf(w io.Writer, format string, a ...any) {
 	fmt.Fprintln(w, s.step(fmt.Sprintf(format, a...)))
 }

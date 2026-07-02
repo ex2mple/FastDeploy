@@ -34,6 +34,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	errs := newStyler(stderr)
 	switch args[0] {
 	case "help", "--help", "-h":
 		printHelp(stdout)
@@ -43,43 +44,43 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "init":
 		if err := runInit(args[1:], stdin, stdout); err != nil {
-			fmt.Fprintf(stderr, "fd init: %v\n", err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd init: %v", err)))
 			return 1
 		}
 		return 0
 	case "info":
 		if err := runInfo(stdout); err != nil {
-			fmt.Fprintf(stderr, "fd info: %v\n", err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd info: %v", err)))
 			return 1
 		}
 		return 0
 	case "deploy":
 		if err := runDeploy(args[1:], stdout); err != nil {
-			fmt.Fprintf(stderr, "fd deploy: %v\n", err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd deploy: %v", err)))
 			return 1
 		}
 		return 0
 	case "list", "status", "logs", "restart", "stop":
 		if err := runPlanCommand(args[0], args[1:], stdout); err != nil {
-			fmt.Fprintf(stderr, "fd %s: %v\n", args[0], err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd %s: %v", args[0], err)))
 			return 1
 		}
 		return 0
 	case "env":
 		if err := runEnv(args[1:], stdout); err != nil {
-			fmt.Fprintf(stderr, "fd env: %v\n", err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd env: %v", err)))
 			return 1
 		}
 		return 0
 	case "secret":
 		if err := runSecret(args[1:], stdin, stdout); err != nil {
-			fmt.Fprintf(stderr, "fd secret: %v\n", err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd secret: %v", err)))
 			return 1
 		}
 		return 0
 	case "server":
 		if err := runServer(args[1:], stdin, stdout); err != nil {
-			fmt.Fprintf(stderr, "fd server: %v\n", err)
+			fmt.Fprintln(stderr, errs.fail(fmt.Sprintf("fd server: %v", err)))
 			return 1
 		}
 		return 0
@@ -120,7 +121,7 @@ func runServer(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err := ensurePassword(&options); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "fd server info: connecting to %s\n", destinationLabel(options))
+		newStyler(stdout).stepf(stdout, "server info: connecting to %s", destinationLabel(options))
 		output, err := (ssh.Client{Options: options, Stderr: stdout}).Run(context.Background(), []string{"sh", "-lc", "fastdeployd version && docker compose -p fastdeploy-traefik -f /var/lib/fast-deploy/traefik/docker-compose.yml ps"}, nil)
 		if output != nil {
 			fmt.Fprint(stdout, string(output))
@@ -214,6 +215,7 @@ func buildServerInstallOptions(options ssh.Options, agentBinary, acmeEmail strin
 		SetupPublicKey:     setupPublicKey,
 		VerifyIdentityFile: verifyIdentityFile,
 		Trace:              trace,
+		Dim:                newStyler(trace).dim,
 	}, nil
 }
 
@@ -238,11 +240,12 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	reader := bufio.NewReader(stdin)
+	st := newStyler(stdout)
 
-	fmt.Fprintln(stdout, "FastDeploy server setup wizard")
-	fmt.Fprintln(stdout, "------------------------------")
+	fmt.Fprintln(stdout, st.heading("FastDeploy server setup wizard"))
 
 	if host == "" {
+		fmt.Fprintln(stdout, st.note("The server's SSH address, e.g. root@203.0.113.4 or a Host alias from ~/.ssh/config."))
 		host, err = prompt(reader, stdout, "Server SSH host or alias")
 		if err != nil {
 			return err
@@ -251,6 +254,7 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	options.Host = host
 
 	if options.User == "" && !strings.Contains(host, "@") {
+		fmt.Fprintln(stdout, st.note("The Linux user to log in as; blank uses the default from your SSH config."))
 		user, err := promptOptional(reader, stdout, "SSH user (blank for your SSH config default)")
 		if err != nil {
 			return err
@@ -258,6 +262,7 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		options.User = user
 	}
 	if options.Port == 0 {
+		fmt.Fprintln(stdout, st.note("The SSH port to connect on; blank uses the standard port 22."))
 		portStr, err := promptOptional(reader, stdout, "SSH port (blank for 22 / SSH config)")
 		if err != nil {
 			return err
@@ -272,6 +277,7 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	if !options.AskPass && options.IdentityFile == "" {
+		fmt.Fprintln(stdout, st.note("Password auth is used only for this first connection; a key is installed next."))
 		usePassword, err := promptYesNo(reader, stdout, "Use a password for this first connection?", false)
 		if err != nil {
 			return err
@@ -283,6 +289,7 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	if !setupSSHKey {
+		fmt.Fprintln(stdout, st.note("Installs your public key on the server so future connections need no password."))
 		setupSSHKey, err = promptYesNo(reader, stdout, "Install an SSH key for passwordless access from now on?", options.AskPass)
 		if err != nil {
 			return err
@@ -290,19 +297,23 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	if acmeEmail == "" {
+		fmt.Fprintln(stdout, st.note("Let's Encrypt uses this address for certificate expiry notices; blank skips it."))
 		acmeEmail, err = promptOptional(reader, stdout, "Email for Let's Encrypt TLS (blank to skip)")
 		if err != nil {
 			return err
 		}
 	}
 
-	fmt.Fprintln(stdout, "\nInstalling FastDeploy runtime (Docker, Traefik, agent)...")
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, st.step("Installing the FastDeploy runtime"))
+	fmt.Fprintln(stdout, st.note("Installs Docker (runs your app in containers), Traefik (routes web traffic and issues HTTPS certificates)"))
+	fmt.Fprintln(stdout, st.note("and the FastDeploy agent. Takes a few minutes on a fresh server."))
 	output, err := runInstall(options, agentBinary, acmeEmail, setupSSHKey, stdout)
 	writeInstallOutput(stdout, output)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "Server is ready.")
+	fmt.Fprintln(stdout, st.ok("Server is ready"))
 
 	cfg, cfgErr := config.LoadProject(config.DefaultConfigFilename)
 	if cfgErr != nil {
@@ -317,6 +328,7 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 // verifies a server-side Git deploy key.
 func wizardProjectFollowUp(reader *bufio.Reader, stdout io.Writer, cfg *config.Config, options ssh.Options) error {
 	app := cfg.App.Name
+	st := newStyler(stdout)
 
 	matched := ""
 	for _, name := range cfg.TargetNames() {
@@ -336,6 +348,7 @@ func wizardProjectFollowUp(reader *bufio.Reader, stdout io.Writer, cfg *config.C
 	}
 
 	privateDefault := strings.HasPrefix(cfg.Source.Repo, "git@") || strings.HasPrefix(cfg.Source.Repo, "ssh://")
+	fmt.Fprintln(stdout, st.note("A private repo needs a server-side deploy key so the server can clone it."))
 	private, err := promptYesNo(reader, stdout, fmt.Sprintf("Is the Git repository for %q private?", app), privateDefault)
 	if err != nil {
 		return err
@@ -748,7 +761,7 @@ func invokeAgentResponseWithTrace(options ssh.Options, req agent.Request, trace 
 	}
 
 	if trace != nil {
-		fmt.Fprintf(trace, "fd %s: connecting to %s\n", req.Command, destinationLabel(options))
+		newStyler(trace).stepf(trace, "%s: connecting to %s", req.Command, destinationLabel(options))
 	}
 	output, err := (ssh.Client{Options: options, Stderr: trace}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
 	return decodeAgentResponse(output, err)

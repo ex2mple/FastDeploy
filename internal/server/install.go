@@ -22,10 +22,15 @@ type InstallOptions struct {
 	SetupPublicKey     string
 	VerifyIdentityFile string
 	Trace              io.Writer
+	// Dim, when set, styles each line of the remote bootstrap output so the
+	// local [n/4] progress lines stand out from the wall of server logs. It is a
+	// plain func rather than the CLI styler so the unexported type need not cross
+	// the package boundary.
+	Dim func(string) string
 }
 
 func Install(ctx context.Context, opts InstallOptions) (string, error) {
-	tracef(opts.Trace, "server install %s: validating local agent binary", destinationLabel(opts.SSH))
+	tracef(opts.Trace, "[1/4] validating local agent binary")
 	if opts.AgentBinary == "" {
 		path, err := ResolveAgentBinary()
 		if err != nil {
@@ -41,14 +46,23 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 	if err := validateLinuxAgentBinary(opts.AgentBinary, binary); err != nil {
 		return "", err
 	}
+
+	// The remote bootstrap emits a long wall of apt/docker output on stderr.
+	// Dimming it keeps the local progress steps readable; a nil Trace (tests) or
+	// nil Dim leaves the stream untouched.
+	remote := opts.Trace
+	if opts.Trace != nil && opts.Dim != nil {
+		remote = dimWriter{w: opts.Trace, dim: opts.Dim}
+	}
+
 	script := BuildInstallScript(binary, opts.ACMEEmail, opts.SetupPublicKey)
-	tracef(opts.Trace, "server install %s: connecting and running bootstrap", destinationLabel(opts.SSH))
-	output, err := (ssh.Client{Options: opts.SSH, Stderr: opts.Trace}).Run(ctx, []string{"sh", "-s"}, []byte(script))
+	tracef(opts.Trace, "[2/4] connecting to %s and running bootstrap", destinationLabel(opts.SSH))
+	output, err := (ssh.Client{Options: opts.SSH, Stderr: remote}).Run(ctx, []string{"sh", "-s"}, []byte(script))
 	if err != nil {
 		return string(output), err
 	}
 	if opts.VerifyIdentityFile != "" {
-		tracef(opts.Trace, "server install %s: verifying key-based SSH access", destinationLabel(opts.SSH))
+		tracef(opts.Trace, "[3/4] verifying key-based SSH access")
 		verify := opts.SSH
 		verify.IdentityFile = opts.VerifyIdentityFile
 		verify.AskPass = false
@@ -56,12 +70,26 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 		// auth; otherwise ssh could silently fall back to the password and mask a
 		// broken authorized_keys install.
 		verify.Password = ""
-		if _, err := (ssh.Client{Options: verify, Stderr: opts.Trace}).Run(ctx, []string{"fastdeployd", "version"}, nil); err != nil {
+		if _, err := (ssh.Client{Options: verify, Stderr: remote}).Run(ctx, []string{"fastdeployd", "version"}, nil); err != nil {
 			return string(output), fmt.Errorf("verify key auth: %w", err)
 		}
 	}
-	tracef(opts.Trace, "server install %s: complete", destinationLabel(opts.SSH))
+	tracef(opts.Trace, "[4/4] complete ✓")
 	return string(output), nil
+}
+
+// dimWriter prefixes each remote output line so local progress stands out.
+type dimWriter struct {
+	w   io.Writer
+	dim func(string) string
+}
+
+func (d dimWriter) Write(p []byte) (int, error) {
+	lines := strings.Split(strings.TrimRight(string(p), "\n"), "\n")
+	for _, line := range lines {
+		fmt.Fprintln(d.w, d.dim("  │ "+line))
+	}
+	return len(p), nil
 }
 
 func tracef(writer io.Writer, format string, args ...any) {
