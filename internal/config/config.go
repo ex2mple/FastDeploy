@@ -31,7 +31,7 @@ var DefaultComposeFilenames = []string{"docker-compose.yml", "docker-compose.yam
 // DetectComposeFile returns the first default Compose filename that exists in dir.
 func DetectComposeFile(dir string) (string, bool) {
 	for _, name := range DefaultComposeFilenames {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() {
 			return name, true
 		}
 	}

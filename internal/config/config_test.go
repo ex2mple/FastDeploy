@@ -170,6 +170,22 @@ source:
 	}
 }
 
+func TestDetectComposeFileSkipsDirectories(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "docker-compose.yml"), 0o755); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+	writeFile(t, filepath.Join(dir, "compose.yml"), "services: {}\n")
+
+	name, ok := DetectComposeFile(dir)
+	if !ok {
+		t.Fatalf("DetectComposeFile() ok = false, want true")
+	}
+	if name != "compose.yml" {
+		t.Fatalf("DetectComposeFile() = %q, want compose.yml", name)
+	}
+}
+
 func TestLoadProjectFailsWithoutAnyComposeFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "fast-deploy.yaml")
