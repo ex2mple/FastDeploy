@@ -25,6 +25,19 @@ var (
 	secretPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
+// DefaultComposeFilenames are probed in order when compose.files is omitted.
+var DefaultComposeFilenames = []string{"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
+
+// DetectComposeFile returns the first default Compose filename that exists in dir.
+func DetectComposeFile(dir string) (string, bool) {
+	for _, name := range DefaultComposeFilenames {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 type Config struct {
 	Version string            `yaml:"version"`
 	App     App               `yaml:"app"`
@@ -178,6 +191,13 @@ func LoadProject(path string) (*Config, error) {
 	}
 
 	cfg.baseDir = filepath.Dir(path)
+	if len(cfg.Compose.Files) == 0 {
+		if name, ok := DetectComposeFile(cfg.baseDir); ok {
+			cfg.Compose.Files = []string{name}
+		} else {
+			return nil, fmt.Errorf("no Docker Compose file found next to %s — create docker-compose.yml or list your files under compose.files", path)
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

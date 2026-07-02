@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -142,6 +143,53 @@ compose:
 
 	if _, err := LoadProject(path); err != nil {
 		t.Fatalf("LoadProject() error = %v", err)
+	}
+}
+
+func TestLoadProjectDetectsComposeFileWhenOmitted(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services: {}\n")
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: myapp
+targets:
+  production:
+    host: my-vps
+source:
+  type: git
+  repo: https://github.com/example/app.git
+`)
+
+	cfg, err := LoadProject(path)
+	if err != nil {
+		t.Fatalf("LoadProject() error = %v", err)
+	}
+	if len(cfg.Compose.Files) != 1 || cfg.Compose.Files[0] != "docker-compose.yml" {
+		t.Fatalf("Compose.Files = %#v, want [docker-compose.yml]", cfg.Compose.Files)
+	}
+}
+
+func TestLoadProjectFailsWithoutAnyComposeFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: myapp
+targets:
+  production:
+    host: my-vps
+source:
+  type: git
+  repo: https://github.com/example/app.git
+`)
+
+	_, err := LoadProject(path)
+	if err == nil {
+		t.Fatalf("LoadProject() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "no Docker Compose file found") {
+		t.Fatalf("LoadProject() error = %q, want it to contain %q", err.Error(), "no Docker Compose file found")
 	}
 }
 
