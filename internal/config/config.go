@@ -290,7 +290,7 @@ func (c *Config) Plan(targetName string) (Plan, error) {
 
 	compose := mergeCompose(c.Compose, target.Compose)
 	if compose.Project == "" {
-		compose.Project = c.App.Name + "-" + targetName
+		compose.Project = composeProjectDefault(c.App.Name, targetName)
 	}
 	if compose.Pull == "" {
 		compose.Pull = DefaultPullPolicy
@@ -357,6 +357,14 @@ func (c *Config) Plan(targetName string) (Plan, error) {
 		Env:    env,
 		Hooks:  c.Hooks,
 	}, nil
+}
+
+// composeProjectDefault builds the default Compose project name for a target.
+// app.name and target names may contain dots (namePattern allows them), but
+// Docker Compose project names must match ^[a-z0-9][a-z0-9_-]*$, so dots are
+// replaced with dashes.
+func composeProjectDefault(appName, targetName string) string {
+	return strings.ReplaceAll(appName, ".", "-") + "-" + strings.ReplaceAll(targetName, ".", "-")
 }
 
 func (c *Config) TargetNames() []string {

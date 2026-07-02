@@ -393,6 +393,107 @@ func TestPlanRespectsExplicitComposeProject(t *testing.T) {
 	}
 }
 
+func TestPlanSanitizesDotsInDefaultComposeProject(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "my.api"},
+		Targets: map[string]Target{
+			"eu.west": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("eu.west")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "my-api-eu-west" {
+		t.Fatalf("Compose.Project = %q, want my-api-eu-west", plan.Compose.Project)
+	}
+}
+
+func TestComposeProjectDefaultSanitizesDots(t *testing.T) {
+	cases := []struct {
+		app    string
+		target string
+		want   string
+	}{
+		{"myapp", "production", "myapp-production"},
+		{"my.api", "production", "my-api-production"},
+		{"myapp", "eu.west", "myapp-eu-west"},
+		{"my.a.pi", "st.aging", "my-a-pi-st-aging"},
+	}
+	for _, tc := range cases {
+		if got := composeProjectDefault(tc.app, tc.target); got != tc.want {
+			t.Fatalf("composeProjectDefault(%q, %q) = %q, want %q", tc.app, tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestPlanRespectsTargetLevelComposeProject(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {
+				Host:    "prod-vps",
+				Compose: &Compose{Project: "custom-x"},
+			},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "custom-x" {
+		t.Fatalf("Compose.Project = %q, want custom-x", plan.Compose.Project)
+	}
+}
+
+func TestPlanDefaultComposeProjectIsolatesTargets(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+			"staging":    {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	production, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan(production) error = %v", err)
+	}
+	staging, err := cfg.Plan("staging")
+	if err != nil {
+		t.Fatalf("Plan(staging) error = %v", err)
+	}
+	if production.Compose.Project != "myapp-production" {
+		t.Fatalf("production Compose.Project = %q, want myapp-production", production.Compose.Project)
+	}
+	if staging.Compose.Project != "myapp-staging" {
+		t.Fatalf("staging Compose.Project = %q, want myapp-staging", staging.Compose.Project)
+	}
+	if production.Compose.Project == staging.Compose.Project {
+		t.Fatalf("Compose.Project collides across targets: %q", production.Compose.Project)
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
