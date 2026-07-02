@@ -91,7 +91,7 @@ compose:
 	if code != 0 {
 		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Compose project: shop") {
+	if !strings.Contains(stdout.String(), "Compose project: shop-production") {
 		t.Fatalf("stdout = %q", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), "Env profile: production") {

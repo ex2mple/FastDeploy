@@ -347,6 +347,52 @@ func TestPlanDefaultsHTTPSAuthToNone(t *testing.T) {
 	}
 }
 
+func TestPlanDefaultsComposeProjectToAppDashTarget(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "myapp-production" {
+		t.Fatalf("Compose.Project = %q, want myapp-production", plan.Compose.Project)
+	}
+}
+
+func TestPlanRespectsExplicitComposeProject(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}, Project: "custom-project"},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "custom-project" {
+		t.Fatalf("Compose.Project = %q, want custom-project", plan.Compose.Project)
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {

@@ -290,7 +290,7 @@ func (c *Config) Plan(targetName string) (Plan, error) {
 
 	compose := mergeCompose(c.Compose, target.Compose)
 	if compose.Project == "" {
-		compose.Project = c.App.Name
+		compose.Project = c.App.Name + "-" + targetName
 	}
 	if compose.Pull == "" {
 		compose.Pull = DefaultPullPolicy
