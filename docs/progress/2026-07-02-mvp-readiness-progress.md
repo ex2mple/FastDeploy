@@ -11,7 +11,7 @@
 |---|--------|--------|---------|
 | 1 | git pull при пустом source.ref | ✅ done | `83f17a6` |
 | 2 | compose необязателен + автодетект | ✅ done | `1671bac`, `ff07a2b` |
-| 3 | Дефолт compose.project = app-target | — | |
+| 3 | Дефолт compose.project = app-target | ✅ done | `242e847`, `b154ee8` |
 | 4 | fd init минимальный конфиг | — | |
 | 5 | ANSI-стайлер ui.go | — | |
 | 6 | Стайлер в выводе CLI/install | — | |
@@ -36,6 +36,10 @@
 ### Task 2 (1671bac)
 `compose` необязателен: `DefaultComposeFilenames` + `DetectComposeFile(dir)` в internal/config; `LoadProject` автозаполняет files первым найденным (в baseDir конфига), иначе ошибка «no Docker Compose file found next to … — create docker-compose.yml or list your files under compose.files». Схема: compose/files больше не required. Тесты: detect-успех и no-file-ошибка.
 Ревью: два замечания — (a) `DetectComposeFile` матчил директории → исправлено в `ff07a2b` (IsDir-проверка + тест `TestDetectComposeFileSkipsDirectories`); (b) docs/fast-deploy-yaml.md всё ещё называет compose «Required» → перенесено в Task 16 (сверка docs).
+
+### Task 3 (242e847, b154ee8)
+Дефолт `compose.project` в `Plan()` теперь `<app>-<target>` (изоляция таргетов на одном сервере), с санитизацией точек (`composeProjectDefault`: `my.api` → `my-api-production`, Docker Compose не допускает точки в project name). Явный `compose.project` (top-level и target-level) уважается. Тесты: дефолт, override оба уровня, изоляция двух таргетов, санитизация. Схема аннотирована.
+Ревью: принято. В docs осталось устаревшее «Default: app.name» (fast-deploy-yaml.md:600) — уже учтено в Task 16.
 
 ## Как продолжить с нуля
 
