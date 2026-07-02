@@ -13,7 +13,7 @@
 | 2 | compose необязателен + автодетект | ✅ done | `1671bac`, `ff07a2b` |
 | 3 | Дефолт compose.project = app-target | ✅ done | `242e847`, `b154ee8` |
 | 4 | fd init минимальный конфиг | ✅ done | `cdbe7ef` |
-| 5 | ANSI-стайлер ui.go | 🟡 код готов, ревью НЕ пройдено | `5615eed` |
+| 5 | ANSI-стайлер ui.go | ✅ done | `5615eed` |
 | 6 | Стайлер в выводе CLI/install | — | |
 | 7 | Дружелюбные ошибки конфига | — | |
 | 8 | Полировка визарда fd init | — | |
@@ -44,6 +44,10 @@
 ### Task 4 (cdbe7ef) — Фаза 1 завершена
 `fd init` генерирует ~13 строк: version/app/targets.production.host/source/routes; composeBlock опционален (template → build:true+pull:never; нестандартный файл → files:[...]); routes на верхнем уровне; убраны authMethod/pull/build/project/env/ref из генерации. Тесты: точное сравнение файла + негативные ассерты + LoadProject round-trip; смоук с fd info подтвердил дефолты.
 Ревью: принято. Follow-ups перенесены в Task 8: валидация ввода промптов (YAML-инъекция через host/domain даёт ошибку загрузки, не тихую порчу — не блокер, но UX), тест на «введён несуществующий compose при существующем стандартном».
+
+### Task 5 (5615eed)
+`internal/cli/ui.go`: styler (heading/step/ok/fail/dim/note), `stepf`, `stylingEnabled` (NO_COLOR → TERM=dumb → *os.File → Stat → ModeCharDevice), без новых зависимостей. Тесты: non-TTY plain, forced-ANSI, NO_COLOR; проходят с `-race`, vet чистый.
+Ревью: spec ✅, quality ✅ (ready to merge). Заметки для Task 6: в `internal/server` передавать метод-значение `s.dim` (`func(string) string`), а не структуру styler (она неэкспортируемая — план «передай стайлер параметром» буквально не сработает через границу пакета); опционально сделать `stepf` методом для симметрии; добавить в Task 6 тест, что вывод dimWriter через `s.dim` остаётся plain при выключенном стайлинге.
 
 ## Как продолжить с нуля
 
