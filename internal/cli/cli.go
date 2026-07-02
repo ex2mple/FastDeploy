@@ -916,8 +916,6 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	composeFile := "docker-compose.yml"
 	service := "web"
 	port := "80"
-	build := "true"
-	pull := "never"
 	if options.Template == "" {
 		composeFile, err = promptDefault(reader, stdout, "Compose file", "docker-compose.yml")
 		if err != nil {
@@ -931,17 +929,20 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		build = "false"
-		pull = "missing"
 	}
 	domain, err := prompt(reader, stdout, "Public domain")
 	if err != nil {
 		return err
 	}
 
-	authMethod := "none"
-	if strings.HasPrefix(repo, "git@") || strings.HasPrefix(repo, "ssh://") {
-		authMethod = "server_ssh_key"
+	composeBlock := ""
+	switch {
+	case options.Template != "":
+		composeBlock = "\ncompose:\n  build: true\n  pull: never\n"
+	default:
+		if detected, ok := config.DetectComposeFile("."); !ok || detected != composeFile {
+			composeBlock = fmt.Sprintf("\ncompose:\n  files:\n    - %s\n", composeFile)
+		}
 	}
 
 	content := fmt.Sprintf(`version: "1"
@@ -952,36 +953,16 @@ app:
 targets:
   production:
     host: %s
-    compose:
-      project: %s-production
-    env:
-      profile: production
-    routes:
-      - host: %s
-        service: %s
-        port: %s
-        tls:
-          enabled: true
-          certResolver: letsencrypt
 
 source:
   type: git
   repo: %s
-  ref: main
-  auth:
-    method: %s
-
-compose:
-  project: %s
-  files:
-    - %s
-  pull: %s
-  build: %s
-  remove_orphans: true
-
-env:
-  profile: production
-`, appName, host, appName, domain, service, port, repo, authMethod, appName, composeFile, pull, build)
+%s
+routes:
+  - host: %s
+    service: %s
+    port: %s
+`, appName, host, repo, composeBlock, domain, service, port)
 
 	if options.Template != "" {
 		if err := writeFrontendTemplate(options.Template); err != nil {

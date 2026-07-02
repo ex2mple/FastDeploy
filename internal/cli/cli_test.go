@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"fastdeploy/internal/agent"
+	"fastdeploy/internal/config"
 )
 
 func TestDeployRejectsUnknownOptionBeforeSSH(t *testing.T) {
@@ -96,6 +97,84 @@ compose:
 	}
 	if !strings.Contains(stdout.String(), "Env profile: production") {
 		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestInitWritesMinimalConfig(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+
+	want := `version: "1"
+
+app:
+  name: myapp
+
+targets:
+  production:
+    host: my-vps
+
+source:
+  type: git
+  repo: git@github.com:me/app.git
+
+routes:
+  - host: example.com
+    service: web
+    port: 3000
+`
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	if got != want {
+		t.Fatalf("fast-deploy.yaml =\n%s\nwant:\n%s", got, want)
+	}
+	for _, unwanted := range []string{"certResolver", "auth:", "env:", "pull:", "remove_orphans", "project:", "ref:"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("fast-deploy.yaml unexpectedly contains %q:\n%s", unwanted, got)
+		}
+	}
+	if _, err := config.LoadProject(filepath.Join(dir, "fast-deploy.yaml")); err != nil {
+		t.Fatalf("generated fast-deploy.yaml is invalid: %v", err)
+	}
+}
+
+func TestInitWritesComposeFilesBlockForNonStandardComposeFile(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"deploy/compose.yml",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	want := "\ncompose:\n  files:\n    - deploy/compose.yml\n\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("fast-deploy.yaml missing compose files block:\n%s", got)
 	}
 }
 
