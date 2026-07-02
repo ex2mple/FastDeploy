@@ -264,10 +264,10 @@ func syncRepo(ctx context.Context, runner CommandRunner, root string, plan confi
 		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", "checkout", plan.Source.Ref); err != nil {
 			return fmt.Errorf("git checkout %s: %w", plan.Source.Ref, err)
 		}
-		args := gitArgs(plan, root, "pull", "--ff-only")
-		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", args...); err != nil {
-			return fmt.Errorf("git pull: %w", err)
-		}
+	}
+	args := gitArgs(plan, root, "pull", "--ff-only")
+	if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", args...); err != nil {
+		return fmt.Errorf("git pull: %w", err)
 	}
 	return nil
 }
