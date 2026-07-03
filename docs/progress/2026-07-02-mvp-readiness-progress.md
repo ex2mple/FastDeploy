@@ -17,7 +17,7 @@
 | 6 | Стайлер в выводе CLI/install | ✅ done | `ac3718f` |
 | 7 | Дружелюбные ошибки конфига | ✅ done | `0e812be` |
 | 8 | Полировка визарда fd init | ✅ done | `9f200c7` |
-| 9 | fd help <command> | — | |
+| 9 | fd help <command> | ✅ done | `de70b5b` |
 | 10 | build.sh release матрица | — | |
 | 11 | GitHub Actions CI+release | — | |
 | 12 | install.sh | — | |
@@ -60,6 +60,10 @@
 ### Task 8 (9f200c7)
 Визард `fd init`: note-пояснение перед каждым из 7 промптов (тексты из брифа дословно), анонс нормализации имени (`Using app name "my-app" …`), дефолт compose из `DetectComposeFile(".")` (один вызов, результат переиспользуется для решения о compose-блоке — убран дублирующий Stat), port инициализируется пустым и присваивается явно в обеих ветках, финал `st.ok("Wrote …")` + heading «Next steps» (fd server init / fd deploy production). Follow-ups Task 4: `promptValidated`+`forbidYAMLSpecialChars` — host/domain отвергают `:`/`#` с повторным промптом, `promptValidatedPort` — int 1..65535; несуществующий compose-файл → non-blocking warning, значение пишется. 7 новых тестов, re-prompt-тесты проверяют, что в файл попало повторно введённое значение.
 Ревью (2026-07-03): spec ✅, quality Approved. Minor для финального ревью: IPv6-host с `:` отвергается без escape hatch; warning «not found» печатается и при permission-ошибке Stat; cli.go ~1300 строк (разросся ещё до задачи).
+
+### Task 9 (de70b5b) — Фаза 2 завершена
+`commandHelp` (12 команд), `helpTopics()` (sort.Strings — детерминированный список), `printCommandHelp`; ветка `case "help", "--help", "-h"` с exit 2 + список тем для неизвестного топика; новый `printHelp` с Quick start; мёртвый `notImplemented` удалён (grep: вызовов не было). Тексты — из плана дословно (проверено ревьюером посимвольно). 3 новых теста.
+Ревью (2026-07-03): spec ✅, quality Approved. Minor: `fd help deploy extra-junk` молча игнорирует хвост (так в плане); тест unknown-topic проверяет `available:` подстрокой, не весь список.
 
 ## Как продолжить с нуля
 
