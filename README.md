@@ -77,7 +77,7 @@ project name defaults to `<app>-<target>`.
 
 - A stateless helper binary is installed on the server and invoked per
   command over SSH — no long-running daemon, no open ports beyond SSH and
-  HTTPS.
+  web (80/443).
 - One shared Traefik instance per server handles routing and TLS for every
   app deployed to it.
 - Each app/target runs as its own isolated Docker Compose project.
@@ -122,5 +122,4 @@ bin/fd server install root@example.com --agent-binary bin/fastdeployd
 ## Documentation
 
 - [Architecture and `fast-deploy.yaml` specification](docs/fast-deploy-yaml.md)
-- [Implementation plan for the next agent](docs/implementation-plan.md)
 - [JSON Schema](schemas/fast-deploy.schema.json)

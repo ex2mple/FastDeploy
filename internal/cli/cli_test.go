@@ -349,6 +349,35 @@ func TestInitRejectsNonNumericPortAndReprompts(t *testing.T) {
 	}
 }
 
+func TestInitRejectsColonInServiceNameAndReprompts(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web:x",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "must not contain") {
+		t.Fatalf("stdout missing validation message for invalid service name: %q", stdout.String())
+	}
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	if !strings.Contains(got, "service: web") {
+		t.Fatalf("fast-deploy.yaml did not use the re-entered service name:\n%s", got)
+	}
+}
+
 func TestInitWarnsWhenComposeFileDoesNotExistButDefaultDoes(t *testing.T) {
 	dir := t.TempDir()
 	chdir(t, dir)

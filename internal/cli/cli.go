@@ -957,7 +957,7 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 			composeDefault = detectedCompose
 		}
 		fmt.Fprintln(stdout, st.note("Your existing Docker Compose file. Press Enter to accept the detected one."))
-		composeFile, err = promptDefault(reader, stdout, "Compose file", composeDefault)
+		composeFile, err = promptValidatedDefault(reader, stdout, "Compose file", composeDefault, forbidYAMLSpecialChars)
 		if err != nil {
 			return err
 		}
@@ -966,7 +966,7 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 
 		fmt.Fprintln(stdout, st.note("The service in your compose file that serves HTTP (its key under services:)."))
-		service, err = prompt(reader, stdout, "HTTP service name")
+		service, err = promptValidated(reader, stdout, "HTTP service name", forbidYAMLSpecialChars)
 		if err != nil {
 			return err
 		}
@@ -1066,21 +1066,35 @@ func forbidYAMLSpecialChars(label, value string) error {
 	return nil
 }
 
-// promptValidatedPort behaves like promptDefault but re-prompts until the
-// entered value is a valid TCP port number, since it is written unquoted
-// into fast-deploy.yaml and read back as an integer.
-func promptValidatedPort(reader *bufio.Reader, stdout io.Writer, label, defaultValue string) (string, error) {
+// promptValidatedDefault behaves like promptDefault but re-prompts until the
+// entered value passes validate, printing the validation error and
+// re-asking on failure. It is used for fields that are interpolated into
+// generated YAML, where certain characters would otherwise silently
+// corrupt fast-deploy.yaml.
+func promptValidatedDefault(reader *bufio.Reader, stdout io.Writer, label, defaultValue string, validate func(label, value string) error) (string, error) {
 	for {
 		value, err := promptDefault(reader, stdout, label, defaultValue)
 		if err != nil {
 			return "", err
 		}
-		if n, convErr := strconv.Atoi(value); convErr != nil || n < 1 || n > 65535 {
-			fmt.Fprintf(stdout, "%s must be a whole number between 1 and 65535; please re-enter it\n", label)
+		if verr := validate(label, value); verr != nil {
+			fmt.Fprintln(stdout, verr)
 			continue
 		}
 		return value, nil
 	}
+}
+
+// promptValidatedPort behaves like promptDefault but re-prompts until the
+// entered value is a valid TCP port number, since it is written unquoted
+// into fast-deploy.yaml and read back as an integer.
+func promptValidatedPort(reader *bufio.Reader, stdout io.Writer, label, defaultValue string) (string, error) {
+	return promptValidatedDefault(reader, stdout, label, defaultValue, func(label, value string) error {
+		if n, convErr := strconv.Atoi(value); convErr != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("%s must be a whole number between 1 and 65535; please re-enter it", label)
+		}
+		return nil
+	})
 }
 
 func normalizeInitAppName(value string) (string, error) {
