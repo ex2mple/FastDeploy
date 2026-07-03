@@ -15,7 +15,7 @@
 | 4 | fd init минимальный конфиг | ✅ done | `cdbe7ef` |
 | 5 | ANSI-стайлер ui.go | ✅ done | `5615eed` |
 | 6 | Стайлер в выводе CLI/install | ✅ done | `ac3718f` |
-| 7 | Дружелюбные ошибки конфига | — | |
+| 7 | Дружелюбные ошибки конфига | ✅ done | `0e812be` |
 | 8 | Полировка визарда fd init | — | |
 | 9 | fd help <command> | — | |
 | 10 | build.sh release матрица | — | |
@@ -52,6 +52,10 @@
 ### Task 6 (ac3718f)
 Стайлер вплетён в CLI: ошибки `Main` через `errs.fail` (красный ✗), connecting-строки через `st.stepf`, визард `fd server init` (heading/step/note, `st.ok("Server is ready")`), `dimWriter` + `InstallOptions.Dim func(string) string` (через границу пакета — метод-значение `newStyler(trace).dim`), шаги бутстрапа `[1/4]..[4/4]`. Тесты: `TestDimWriterPrefixesEachLine`, `TestDimWriterWithDisabledStylerStaysPlain`.
 Ревью (2026-07-03): spec ✅, quality Approved. Minor-замечания для финального ревью ветки: (a) `dimWriter.Write` предполагает целые строки в каждом Write — чанк SSH-stderr, оборванный посреди строки, ломает префиксы (косметика); (b) пустой/`"\n"`-write даёт лишнюю строку `  │ `; (c) прыжок нумерации `[2/4]`→`[4/4]` при пропуске verify-шага читается как пропавший шаг — лучше динамический тотал; (d) `stepf` получает writer дважды (через receiver и аргумент) — унаследованная форма, можно сложить в styler.
+
+### Task 7 (0e812be)
+`LoadProject`: отсутствующий файл → «no fast-deploy.yaml found in this directory — run `fd init` to create one» (через `errors.Is(err, os.ErrNotExist)`, прочие I/O-ошибки не маскируются). Все 6 мест с `namePattern.String()`/`secretPattern.String()` (app.name, target, compose.project, route, auth.secret, env.required) заменены на `nameHint`/`secretKeyHint`; тексты version/host/pull — по брифу дословно. Тесты: `TestLoadProjectMissingFileSuggestsInit`, `TestValidateAppNameErrorIsHuman`, table-driven `TestValidationErrorsAreHumanReadable` (8 мест, позитив+негатив на утечку regexp).
+Ревью (2026-07-03): spec ✅, quality Approved, Important-замечаний нет.
 
 ## Как продолжить с нуля
 
