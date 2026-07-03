@@ -89,6 +89,17 @@ README переписан по структуре плана: питч досл�
 `docs/fast-deploy-yaml.md`: все 4 пункта плана + 3 накопленных расхождения исправлены (unknown fields → strict parser; source.ref → default branch; список template-файлов = frontendTemplateFiles; compose optional + project `<app>-<target>`); реструктуризация Basics/Advanced с таблицей «Fields You Can Omit» (каждая строка с file:line-подтверждением из config.go — ревьюер выборочно сверил, всё точно); бонус-фикс: ложное «fd init updates carefully» → реальное «refuses when file exists». Схема правок не потребовала (compose уже не в required — проверено).
 Ревью (2026-07-03): spec ✅, quality Approved. Minor: остальной «Command Semantics» (кроме fd init) всё ещё содержит aspirational-язык — кандидат на будущий honesty-pass.
 
+### Финальное ревью ветки (2026-07-03, диапазон 06aad78..2700491)
+Вердикт: **With fixes** — код technically sound (полный прогон `go build ./... && go test ./... -count=1` — все 11 пакетов ok; release-конвейер сквозно согласован по именам артефактов/версии/slug; границы пакетов чистые). Публикационные пробелы исправлены коммитом `fedbd58`: (1) из README убран линк на внутренний docs/implementation-plan.md; (2) «no open ports beyond SSH and HTTPS» → «SSH and web (80/443)»; (3) промпты service-name и compose-file визарда валидируются через forbidYAMLSpecialChars (+ `promptValidatedDefault`, тест `TestInitRejectsColonInServiceNameAndReprompts`).
+
+**Решения владельца перед Task 14 (публикация + тег):**
+1. Переименовать `module fastdeploy` → `github.com/ex2mple/FastDeploy` (включит `go install`)? Бесплатно только ДО тега v0.1.0.
+2. Судьба внутренних доков в публичном репо: `RUNTIME-API-CONFIG-PLAN.md` (корень), `docs/progress/*` (русские журналы сессий), `docs/e2e.md`, `docs/superpowers/plans/*` — оставить/переместить/убрать из трекинга. Секретов нет (проверено ревьюером).
+3. На первом теге: `gh run watch` за release-workflow (token у action-gh-release дефолтный) и прогон install.sh на чистой машине.
+4. Task 17 e2e должен прогнать `fd server install` БЕЗ локального bin/fastdeployd (probe→download→ELF — единственный крупный новый путь без live-проверки).
+
+Остальной бэклог (post-MVP, из per-task ревью): dimWriter mid-line chunks; динамический тотал шагов `[n/4]`; IPv6-host в визарде; checksum-верификация в install.sh; `os.MkdirTemp` для скачанного агента + тест dev-guard (и guard на не-точный тег вида `v0.1.0-3-g…`); нестилизованные stderr-пути default-ветки Main и unknown-help-topic; honesty-pass по Command Semantics; cli.go ~1300 строк.
+
 ## Как продолжить с нуля
 
 1. Прочитай план `docs/superpowers/plans/2026-07-02-mvp-readiness.md` и этот журнал.
