@@ -24,7 +24,7 @@
 | 13 | Автозагрузка агента из релиза | ✅ done | `aa785ba` |
 | 14 | Репо public + тег v0.1.0 (ЧЕКПОЙНТ) | — | |
 | 15 | README | ✅ done | `010e2ee` |
-| 16 | Сверка docs/схемы | — | |
+| 16 | Сверка docs/схемы | ✅ done | `52fa4da` |
 | 17 | E2E на VPS (ЧЕКПОЙНТ: нужны FD_HOST/FD_DOMAIN) | — | |
 
 ## Заметки по выполненному
@@ -84,6 +84,10 @@
 ### Task 15 (010e2ee)
 README переписан по структуре плана: питч дословно, Install (curl | sh), Quick start (4 команды с однострочными описаниями из реальных commandHelp), пример fast-deploy.yaml байт-идентичен эталону `TestInitWritesMinimalConfig`, How it works сжат, Build from source, ссылки на docs (все существуют). Запрещённые обещания отсутствуют. Отклонение от брифа (обоснованное): `go install`-альтернатива выброшена — `go.mod` объявляет `module fastdeploy`, не github-путь, команда бы не работала. **Follow-up в бэклог: переименовать модуль в `github.com/ex2mple/FastDeploy` до/при v0.1.0, если хотим go install.**
 Ревью (2026-07-03): spec ✅, quality Approved. Minor: «no open ports beyond SSH and HTTPS» — Traefik слушает и :80 (точнее «SSH and web 80/443»); «installs Compose» подтверждается косвенно.
+
+### Task 16 (52fa4da)
+`docs/fast-deploy-yaml.md`: все 4 пункта плана + 3 накопленных расхождения исправлены (unknown fields → strict parser; source.ref → default branch; список template-файлов = frontendTemplateFiles; compose optional + project `<app>-<target>`); реструктуризация Basics/Advanced с таблицей «Fields You Can Omit» (каждая строка с file:line-подтверждением из config.go — ревьюер выборочно сверил, всё точно); бонус-фикс: ложное «fd init updates carefully» → реальное «refuses when file exists». Схема правок не потребовала (compose уже не в required — проверено).
+Ревью (2026-07-03): spec ✅, quality Approved. Minor: остальной «Command Semantics» (кроме fd init) всё ещё содержит aspirational-язык — кандидат на будущий honesty-pass.
 
 ## Как продолжить с нуля
 
