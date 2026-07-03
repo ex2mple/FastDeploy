@@ -19,7 +19,7 @@
 | 8 | Полировка визарда fd init | ✅ done | `9f200c7` |
 | 9 | fd help <command> | ✅ done | `de70b5b` |
 | 10 | build.sh release матрица | ✅ done | `fac7ffd` |
-| 11 | GitHub Actions CI+release | — | |
+| 11 | GitHub Actions CI+release | ✅ done | `1b3e0e3` |
 | 12 | install.sh | — | |
 | 13 | Автозагрузка агента из релиза | — | |
 | 14 | Репо public + тег v0.1.0 (ЧЕКПОЙНТ) | — | |
@@ -68,6 +68,10 @@
 ### Task 10 (fac7ffd)
 `scripts/build.sh release`: dist/ пересоздаётся, матрица fd darwin/linux × amd64/arm64 (в каждом tar.gz — `fd` + `fast-deploy`, копия корректна: main.go байт-идентичны), fastdeployd linux amd64/arm64 голыми бинарями, `shasum -a 256 -- * > checksums.txt` (чистые имена без `./`, без self-reference — пригодно для `shasum -c` в install.sh). Обычная сборка без аргументов не изменилась. Makefile: цель `release` + .PHONY. `.gitignore`: `/dist/`. Прогнано: `VERSION=v0.0.0-test make release` → 7 файлов, `shasum -c` OK.
 Ревью (2026-07-03): spec ✅, quality Approved. Minor: `shasum` — perl-скрипт (на ubuntu-latest есть); `rm -r` без `-f`.
+
+### Task 11 (1b3e0e3)
+`.github/workflows/ci.yml` (build+test на push в main / PR) и `release.yml` (тег `v*` → test → `build.sh release` с `VERSION=github.ref_name` → softprops/action-gh-release@v2 с dist-артефактами, generate_release_notes). Дословная транскрипция из плана; ревьюер сверил согласованность с build.sh (VERSION из env уважается, глобы files совпадают с реальными артефактами, без коллизий).
+Ревью (2026-07-03): spec ✅, quality Approved. Minor: action-gh-release без явного token (полагается на дефолт + permissions: contents: write — так в плане); проверить на первом реальном теге.
 
 ## Как продолжить с нуля
 
