@@ -178,6 +178,204 @@ func TestInitWritesComposeFilesBlockForNonStandardComposeFile(t *testing.T) {
 	}
 }
 
+func TestInitAnnouncesNormalizedAppName(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"My App",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `Using app name "my-app"`) {
+		t.Fatalf("stdout missing normalized app name announcement: %q", stdout.String())
+	}
+}
+
+func TestInitPrefillsDetectedComposeFile(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Compose file [compose.yml]:") {
+		t.Fatalf("stdout missing prefilled compose file prompt: %q", stdout.String())
+	}
+}
+
+func TestInitPrintsNextSteps(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Next steps") {
+		t.Fatalf("stdout missing Next steps heading: %q", out)
+	}
+	if !strings.Contains(out, "fd server init my-vps") {
+		t.Fatalf("stdout missing fd server init step: %q", out)
+	}
+	if !strings.Contains(out, "fd deploy production") {
+		t.Fatalf("stdout missing fd deploy step: %q", out)
+	}
+	trimmed := strings.TrimRight(out, "\n")
+	if !strings.HasSuffix(trimmed, "fd deploy production        — deploy your app") {
+		t.Fatalf("stdout did not end with the Next steps block: %q", out)
+	}
+}
+
+func TestInitRejectsColonInHostAndReprompts(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"bad:host",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "must not contain") {
+		t.Fatalf("stdout missing validation message for invalid host: %q", stdout.String())
+	}
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	if !strings.Contains(got, "host: my-vps") {
+		t.Fatalf("fast-deploy.yaml did not use the re-entered host:\n%s", got)
+	}
+}
+
+func TestInitRejectsHashInDomainAndReprompts(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web",
+		"3000",
+		"bad#domain",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "must not contain") {
+		t.Fatalf("stdout missing validation message for invalid domain: %q", stdout.String())
+	}
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	if !strings.Contains(got, "host: example.com") {
+		t.Fatalf("fast-deploy.yaml did not use the re-entered domain:\n%s", got)
+	}
+}
+
+func TestInitRejectsNonNumericPortAndReprompts(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"docker-compose.yml",
+		"web",
+		"not-a-port",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "must be a whole number") {
+		t.Fatalf("stdout missing validation message for invalid port: %q", stdout.String())
+	}
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	if !strings.Contains(got, "port: 3000") {
+		t.Fatalf("fast-deploy.yaml did not use the re-entered port:\n%s", got)
+	}
+}
+
+func TestInitWarnsWhenComposeFileDoesNotExistButDefaultDoes(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+
+	stdin := strings.NewReader(strings.Join([]string{
+		"myapp",
+		"my-vps",
+		"git@github.com:me/app.git",
+		"nonexistent.yml",
+		"web",
+		"3000",
+		"example.com",
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"init"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "nonexistent.yml") || !strings.Contains(stdout.String(), "not found") {
+		t.Fatalf("stdout missing warning about missing compose file: %q", stdout.String())
+	}
+	got := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
+	if !strings.Contains(got, "nonexistent.yml") {
+		t.Fatalf("fast-deploy.yaml did not reference the entered compose file:\n%s", got)
+	}
+}
+
 func TestServerInstallRequiresHost(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Main([]string{"server", "install"}, strings.NewReader(""), &stdout, &stderr)

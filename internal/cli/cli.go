@@ -910,40 +910,69 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	reader := bufio.NewReader(stdin)
+	st := newStyler(stdout)
+
+	fmt.Fprintln(stdout, st.note("Short name for this app. Used in server paths and Docker project names."))
 	appName, err := prompt(reader, stdout, "App name")
 	if err != nil {
 		return err
 	}
-	appName, err = normalizeInitAppName(appName)
+	normalized, err := normalizeInitAppName(appName)
 	if err != nil {
 		return err
 	}
-	host, err := prompt(reader, stdout, "Production SSH host")
+	if normalized != strings.TrimSpace(appName) {
+		fmt.Fprintf(stdout, "Using app name %q (lowercase letters, digits, '.', '_', '-' only)\n", normalized)
+	}
+	appName = normalized
+
+	fmt.Fprintln(stdout, st.note("Where to deploy: root@<server-ip>, user@host, or an alias from ~/.ssh/config."))
+	host, err := promptValidated(reader, stdout, "Production SSH host", forbidYAMLSpecialChars)
 	if err != nil {
 		return err
 	}
+
+	fmt.Fprintln(stdout, st.note("The repo the server will pull your code from, e.g. git@github.com:you/app.git."))
 	repo, err := prompt(reader, stdout, "Git repository URL")
 	if err != nil {
 		return err
 	}
+
+	detectedCompose, composeDetected := config.DetectComposeFile(".")
 	composeFile := "docker-compose.yml"
 	service := "web"
-	port := "80"
+	port := ""
 	if options.Template == "" {
-		composeFile, err = promptDefault(reader, stdout, "Compose file", "docker-compose.yml")
+		composeDefault := "docker-compose.yml"
+		if composeDetected {
+			composeDefault = detectedCompose
+		}
+		fmt.Fprintln(stdout, st.note("Your existing Docker Compose file. Press Enter to accept the detected one."))
+		composeFile, err = promptDefault(reader, stdout, "Compose file", composeDefault)
 		if err != nil {
 			return err
 		}
+		if info, statErr := os.Stat(composeFile); statErr != nil || info.IsDir() {
+			fmt.Fprintf(stdout, "Warning: %s not found in the current directory; fd will still write it to fast-deploy.yaml.\n", composeFile)
+		}
+
+		fmt.Fprintln(stdout, st.note("The service in your compose file that serves HTTP (its key under services:)."))
 		service, err = prompt(reader, stdout, "HTTP service name")
 		if err != nil {
 			return err
 		}
-		port, err = promptDefault(reader, stdout, "HTTP service port", "3000")
+
+		fmt.Fprintln(stdout, st.note("The container port that service listens on (not a public port)."))
+		port, err = promptValidatedPort(reader, stdout, "HTTP service port", "3000")
 		if err != nil {
 			return err
 		}
+	} else {
+		port = "80"
 	}
-	domain, err := prompt(reader, stdout, "Public domain")
+
+	fmt.Fprintln(stdout, st.note("The domain users will open, e.g. app.example.com. Point its DNS A record at your server. HTTPS via Let's Encrypt is automatic."))
+	domain, err := promptValidated(reader, stdout, "Public domain", forbidYAMLSpecialChars)
 	if err != nil {
 		return err
 	}
@@ -953,7 +982,7 @@ func runInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	case options.Template != "":
 		composeBlock = "\ncompose:\n  build: true\n  pull: never\n"
 	default:
-		if detected, ok := config.DetectComposeFile("."); !ok || detected != composeFile {
+		if !composeDetected || detectedCompose != composeFile {
 			composeBlock = fmt.Sprintf("\ncompose:\n  files:\n    - %s\n", composeFile)
 		}
 	}
@@ -992,8 +1021,57 @@ routes:
 		}
 		fmt.Fprintf(stdout, "Wrote %s\n", strings.Join(paths, ", "))
 	}
-	fmt.Fprintf(stdout, "Wrote %s\n", filepath.Clean(path))
+	fmt.Fprintln(stdout, st.ok(fmt.Sprintf("Wrote %s", filepath.Clean(path))))
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, st.heading("Next steps"))
+	fmt.Fprintf(stdout, "  1. %s   %s\n", "fd server init "+host, st.dim("— prepare the server (Docker, HTTPS proxy, agent)"))
+	fmt.Fprintf(stdout, "  2. %s        %s\n", "fd deploy production", st.dim("— deploy your app"))
 	return nil
+}
+
+// promptValidated prompts repeatedly until the entered value passes validate,
+// printing the validation error and re-asking on failure. It is used for
+// fields that are interpolated into generated YAML, where certain characters
+// would otherwise silently corrupt fast-deploy.yaml.
+func promptValidated(reader *bufio.Reader, stdout io.Writer, label string, validate func(label, value string) error) (string, error) {
+	for {
+		value, err := prompt(reader, stdout, label)
+		if err != nil {
+			return "", err
+		}
+		if verr := validate(label, value); verr != nil {
+			fmt.Fprintln(stdout, verr)
+			continue
+		}
+		return value, nil
+	}
+}
+
+// forbidYAMLSpecialChars rejects values containing ':' or '#', which have
+// special meaning in YAML plain scalars and would otherwise be written
+// unescaped into fast-deploy.yaml.
+func forbidYAMLSpecialChars(label, value string) error {
+	if strings.ContainsAny(value, ":#") {
+		return fmt.Errorf("%s must not contain ':' or '#'; please re-enter it", label)
+	}
+	return nil
+}
+
+// promptValidatedPort behaves like promptDefault but re-prompts until the
+// entered value is a valid TCP port number, since it is written unquoted
+// into fast-deploy.yaml and read back as an integer.
+func promptValidatedPort(reader *bufio.Reader, stdout io.Writer, label, defaultValue string) (string, error) {
+	for {
+		value, err := promptDefault(reader, stdout, label, defaultValue)
+		if err != nil {
+			return "", err
+		}
+		if n, convErr := strconv.Atoi(value); convErr != nil || n < 1 || n > 65535 {
+			fmt.Fprintf(stdout, "%s must be a whole number between 1 and 65535; please re-enter it\n", label)
+			continue
+		}
+		return value, nil
+	}
 }
 
 func normalizeInitAppName(value string) (string, error) {
