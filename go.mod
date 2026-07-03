@@ -1,4 +1,4 @@
-module fastdeploy
+module github.com/ex2mple/FastDeploy
 
 go 1.25
 

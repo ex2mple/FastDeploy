@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/config"
 )
 
 func TestInitTemplateWritesFrontendScaffold(t *testing.T) {

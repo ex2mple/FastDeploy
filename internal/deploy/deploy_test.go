@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/config"
 )
 
 type call struct {

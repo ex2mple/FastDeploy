@@ -6,9 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"fastdeploy/internal/config"
-	"fastdeploy/internal/deploy"
-	"fastdeploy/internal/gitssh"
+	"github.com/ex2mple/FastDeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/deploy"
+	"github.com/ex2mple/FastDeploy/internal/gitssh"
 )
 
 type Store struct {

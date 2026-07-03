@@ -8,9 +8,9 @@ COMMIT="${COMMIT:-"$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || 
 BUILT="${BUILT:-"$(date -u +%Y-%m-%dT%H:%M:%SZ)"}"
 
 LDFLAGS="-s -w"
-LDFLAGS="${LDFLAGS} -X fastdeploy/internal/version.Version=${VERSION}"
-LDFLAGS="${LDFLAGS} -X fastdeploy/internal/version.Commit=${COMMIT}"
-LDFLAGS="${LDFLAGS} -X fastdeploy/internal/version.Built=${BUILT}"
+LDFLAGS="${LDFLAGS} -X github.com/ex2mple/FastDeploy/internal/version.Version=${VERSION}"
+LDFLAGS="${LDFLAGS} -X github.com/ex2mple/FastDeploy/internal/version.Commit=${COMMIT}"
+LDFLAGS="${LDFLAGS} -X github.com/ex2mple/FastDeploy/internal/version.Built=${BUILT}"
 
 if [[ "${1:-}" == "release" ]]; then
   DIST_DIR="${ROOT_DIR}/dist"

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"fastdeploy/internal/ssh"
-	"fastdeploy/internal/version"
+	"github.com/ex2mple/FastDeploy/internal/ssh"
+	"github.com/ex2mple/FastDeploy/internal/version"
 )
 
 const agentReleaseRepo = "ex2mple/FastDeploy"

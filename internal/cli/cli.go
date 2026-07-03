@@ -14,11 +14,11 @@ import (
 	"strconv"
 	"strings"
 
-	"fastdeploy/internal/agent"
-	"fastdeploy/internal/config"
-	fdserver "fastdeploy/internal/server"
-	"fastdeploy/internal/ssh"
-	"fastdeploy/internal/version"
+	"github.com/ex2mple/FastDeploy/internal/agent"
+	"github.com/ex2mple/FastDeploy/internal/config"
+	fdserver "github.com/ex2mple/FastDeploy/internal/server"
+	"github.com/ex2mple/FastDeploy/internal/ssh"
+	"github.com/ex2mple/FastDeploy/internal/version"
 )
 
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

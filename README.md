@@ -15,8 +15,13 @@ This downloads a prebuilt `fd` (and the `fast-deploy` alias) for macOS or Linux
 from GitHub Releases and installs them to `/usr/local/bin` (or `~/.local/bin`
 if that isn't writable).
 
-Alternatively, build from source (see [Build from source](#build-from-source)
-below).
+Alternatively, with a Go toolchain installed:
+
+```bash
+go install github.com/ex2mple/FastDeploy/cmd/fd@latest
+```
+
+or build from source (see [Build from source](#build-from-source) below).
 
 ## Quick start
 

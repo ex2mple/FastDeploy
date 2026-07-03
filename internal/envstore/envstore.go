@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/config"
 )
 
 type Store struct {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"fastdeploy/internal/ssh"
+	"github.com/ex2mple/FastDeploy/internal/ssh"
 )
 
 func TestAskPassHelperPrintsPasswordAndExits(t *testing.T) {

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	fdcompose "fastdeploy/internal/compose"
-	"fastdeploy/internal/config"
-	"fastdeploy/internal/gitssh"
+	fdcompose "github.com/ex2mple/FastDeploy/internal/compose"
+	"github.com/ex2mple/FastDeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/gitssh"
 )
 
 type CommandRunner interface {

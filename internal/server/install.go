@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"strings"
 
-	"fastdeploy/internal/config"
-	"fastdeploy/internal/ssh"
+	"github.com/ex2mple/FastDeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/ssh"
 )
 
 type InstallOptions struct {

@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"fastdeploy/internal/agent"
+	"github.com/ex2mple/FastDeploy/internal/agent"
 )
 
 func main() {

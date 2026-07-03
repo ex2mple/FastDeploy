@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"fastdeploy/internal/agent"
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/agent"
+	"github.com/ex2mple/FastDeploy/internal/config"
 )
 
 func TestDeployRejectsUnknownOptionBeforeSSH(t *testing.T) {
