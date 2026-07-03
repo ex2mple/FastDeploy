@@ -27,6 +27,10 @@ type InstallOptions struct {
 	// plain func rather than the CLI styler so the unexported type need not cross
 	// the package boundary.
 	Dim func(string) string
+	// Step, when set, styles the "Downloading server agent ..." progress line the
+	// same way as the CLI's other step lines. Like Dim it is a plain func so the
+	// CLI styler type stays out of this package.
+	Step func(string) string
 }
 
 func Install(ctx context.Context, opts InstallOptions) (string, error) {
@@ -34,7 +38,13 @@ func Install(ctx context.Context, opts InstallOptions) (string, error) {
 	if opts.AgentBinary == "" {
 		path, err := ResolveAgentBinary()
 		if err != nil {
-			return "", err
+			// No agent binary sits next to fd (the common case for a released
+			// fd installed without the server agent). Fall back to fetching the
+			// matching fastdeployd release asset for the server's architecture.
+			path, err = resolveReleaseAgent(ctx, opts)
+			if err != nil {
+				return "", err
+			}
 		}
 		opts.AgentBinary = path
 	}

@@ -224,6 +224,7 @@ func buildServerInstallOptions(options ssh.Options, agentBinary, acmeEmail strin
 		VerifyIdentityFile: verifyIdentityFile,
 		Trace:              trace,
 		Dim:                newStyler(trace).dim,
+		Step:               newStyler(trace).step,
 	}, nil
 }
 
