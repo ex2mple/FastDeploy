@@ -16,7 +16,7 @@
 | 5 | ANSI-стайлер ui.go | ✅ done | `5615eed` |
 | 6 | Стайлер в выводе CLI/install | ✅ done | `ac3718f` |
 | 7 | Дружелюбные ошибки конфига | ✅ done | `0e812be` |
-| 8 | Полировка визарда fd init | — | |
+| 8 | Полировка визарда fd init | ✅ done | `9f200c7` |
 | 9 | fd help <command> | — | |
 | 10 | build.sh release матрица | — | |
 | 11 | GitHub Actions CI+release | — | |
@@ -56,6 +56,10 @@
 ### Task 7 (0e812be)
 `LoadProject`: отсутствующий файл → «no fast-deploy.yaml found in this directory — run `fd init` to create one» (через `errors.Is(err, os.ErrNotExist)`, прочие I/O-ошибки не маскируются). Все 6 мест с `namePattern.String()`/`secretPattern.String()` (app.name, target, compose.project, route, auth.secret, env.required) заменены на `nameHint`/`secretKeyHint`; тексты version/host/pull — по брифу дословно. Тесты: `TestLoadProjectMissingFileSuggestsInit`, `TestValidateAppNameErrorIsHuman`, table-driven `TestValidationErrorsAreHumanReadable` (8 мест, позитив+негатив на утечку regexp).
 Ревью (2026-07-03): spec ✅, quality Approved, Important-замечаний нет.
+
+### Task 8 (9f200c7)
+Визард `fd init`: note-пояснение перед каждым из 7 промптов (тексты из брифа дословно), анонс нормализации имени (`Using app name "my-app" …`), дефолт compose из `DetectComposeFile(".")` (один вызов, результат переиспользуется для решения о compose-блоке — убран дублирующий Stat), port инициализируется пустым и присваивается явно в обеих ветках, финал `st.ok("Wrote …")` + heading «Next steps» (fd server init / fd deploy production). Follow-ups Task 4: `promptValidated`+`forbidYAMLSpecialChars` — host/domain отвергают `:`/`#` с повторным промптом, `promptValidatedPort` — int 1..65535; несуществующий compose-файл → non-blocking warning, значение пишется. 7 новых тестов, re-prompt-тесты проверяют, что в файл попало повторно введённое значение.
+Ревью (2026-07-03): spec ✅, quality Approved. Minor для финального ревью: IPv6-host с `:` отвергается без escape hatch; warning «not found» печатается и при permission-ошибке Stat; cli.go ~1300 строк (разросся ещё до задачи).
 
 ## Как продолжить с нуля
 
