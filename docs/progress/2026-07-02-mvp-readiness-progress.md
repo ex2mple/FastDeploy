@@ -23,7 +23,7 @@
 | 12 | install.sh | ✅ done | `01293f1` |
 | 13 | Автозагрузка агента из релиза | ✅ done | `aa785ba` |
 | 14 | Репо public + тег v0.1.0 (ЧЕКПОЙНТ) | — | |
-| 15 | README | — | |
+| 15 | README | ✅ done | `010e2ee` |
 | 16 | Сверка docs/схемы | — | |
 | 17 | E2E на VPS (ЧЕКПОЙНТ: нужны FD_HOST/FD_DOMAIN) | — | |
 
@@ -80,6 +80,10 @@
 ### Task 13 (aa785ba) — Фаза 3 завершена
 `internal/server/agentdownload.go`: `agentDownloadURL` (совпадает с ассетами build.sh байт-в-байт), `DownloadAgentBinary` (httptest-тестируемый baseURL, 0755, 404 с подсказкой --agent-binary), `mapAgentArch` (x86_64→amd64, aarch64→arm64, trim). Fallback-цепочка в `resolveReleaseAgent`: dev-guard ПЕРВЫМ (до SSH/сети), затем probe `uname -m` через ssh.Client, затем download → существующая ELF-валидация. Прогресс через новую опцию `InstallOptions.Step` (зеркало `Dim` из Task 6); server не импортирует cli. Адаптация: `version.Version` вместо `version.Build()` из плана (Build() — форматированная строка, не тег).
 Ревью (2026-07-03): spec ✅, quality Approved. Minor для финального ревью: (a) скачивание в фиксированный `os.TempDir()/fastdeployd` без cleanup и O_EXCL (так в плане; follow-up — MkdirTemp+RemoveAll); (b) dev-guard дёшево юнит-тестируется, но не покрыт — стоит добавить; (c) probe/download проверить в e2e (Task 17).
+
+### Task 15 (010e2ee)
+README переписан по структуре плана: питч дословно, Install (curl | sh), Quick start (4 команды с однострочными описаниями из реальных commandHelp), пример fast-deploy.yaml байт-идентичен эталону `TestInitWritesMinimalConfig`, How it works сжат, Build from source, ссылки на docs (все существуют). Запрещённые обещания отсутствуют. Отклонение от брифа (обоснованное): `go install`-альтернатива выброшена — `go.mod` объявляет `module fastdeploy`, не github-путь, команда бы не работала. **Follow-up в бэклог: переименовать модуль в `github.com/ex2mple/FastDeploy` до/при v0.1.0, если хотим go install.**
+Ревью (2026-07-03): spec ✅, quality Approved. Minor: «no open ports beyond SSH and HTTPS» — Traefik слушает и :80 (точнее «SSH and web 80/443»); «installs Compose» подтверждается косвенно.
 
 ## Как продолжить с нуля
 
