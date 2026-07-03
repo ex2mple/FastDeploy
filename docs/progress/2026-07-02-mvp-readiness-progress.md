@@ -20,7 +20,7 @@
 | 9 | fd help <command> | ✅ done | `de70b5b` |
 | 10 | build.sh release матрица | ✅ done | `fac7ffd` |
 | 11 | GitHub Actions CI+release | ✅ done | `1b3e0e3` |
-| 12 | install.sh | — | |
+| 12 | install.sh | ✅ done | `01293f1` |
 | 13 | Автозагрузка агента из релиза | — | |
 | 14 | Репо public + тег v0.1.0 (ЧЕКПОЙНТ) | — | |
 | 15 | README | — | |
@@ -72,6 +72,10 @@
 ### Task 11 (1b3e0e3)
 `.github/workflows/ci.yml` (build+test на push в main / PR) и `release.yml` (тег `v*` → test → `build.sh release` с `VERSION=github.ref_name` → softprops/action-gh-release@v2 с dist-артефактами, generate_release_notes). Дословная транскрипция из плана; ревьюер сверил согласованность с build.sh (VERSION из env уважается, глобы files совпадают с реальными артефактами, без коллизий).
 Ревью (2026-07-03): spec ✅, quality Approved. Minor: action-gh-release без явного token (полагается на дефолт + permissions: contents: write — так в плане); проверить на первом реальном теге.
+
+### Task 12 (01293f1)
+`install.sh` в корне (755): POSIX sh, детект OS/arch, latest-версия через GitHub API (или FD_VERSION), скачивание `fd_${version}_${os}_${arch}.tar.gz`, установка fd+fast-deploy в /usr/local/bin либо ~/.local/bin, PATH-подсказка, Get started. Байт-в-байт из плана; ревьюер сверил имена артефактов с build.sh/release.yml и REPO с origin (ex2mple/FastDeploy) — всё сходится; башизмов нет.
+Ревью (2026-07-03): spec ✅, quality Approved. Minor (унаследовано из плана, не дефект задачи): ошибка curl в пайпе даёт generic-сообщение; нет проверки checksums.txt при установке — кандидат на будущую ревизию.
 
 ## Как продолжить с нуля
 
