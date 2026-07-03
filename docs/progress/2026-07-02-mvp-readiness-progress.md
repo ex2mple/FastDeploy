@@ -21,7 +21,7 @@
 | 10 | build.sh release матрица | ✅ done | `fac7ffd` |
 | 11 | GitHub Actions CI+release | ✅ done | `1b3e0e3` |
 | 12 | install.sh | ✅ done | `01293f1` |
-| 13 | Автозагрузка агента из релиза | — | |
+| 13 | Автозагрузка агента из релиза | ✅ done | `aa785ba` |
 | 14 | Репо public + тег v0.1.0 (ЧЕКПОЙНТ) | — | |
 | 15 | README | — | |
 | 16 | Сверка docs/схемы | — | |
@@ -76,6 +76,10 @@
 ### Task 12 (01293f1)
 `install.sh` в корне (755): POSIX sh, детект OS/arch, latest-версия через GitHub API (или FD_VERSION), скачивание `fd_${version}_${os}_${arch}.tar.gz`, установка fd+fast-deploy в /usr/local/bin либо ~/.local/bin, PATH-подсказка, Get started. Байт-в-байт из плана; ревьюер сверил имена артефактов с build.sh/release.yml и REPO с origin (ex2mple/FastDeploy) — всё сходится; башизмов нет.
 Ревью (2026-07-03): spec ✅, quality Approved. Minor (унаследовано из плана, не дефект задачи): ошибка curl в пайпе даёт generic-сообщение; нет проверки checksums.txt при установке — кандидат на будущую ревизию.
+
+### Task 13 (aa785ba) — Фаза 3 завершена
+`internal/server/agentdownload.go`: `agentDownloadURL` (совпадает с ассетами build.sh байт-в-байт), `DownloadAgentBinary` (httptest-тестируемый baseURL, 0755, 404 с подсказкой --agent-binary), `mapAgentArch` (x86_64→amd64, aarch64→arm64, trim). Fallback-цепочка в `resolveReleaseAgent`: dev-guard ПЕРВЫМ (до SSH/сети), затем probe `uname -m` через ssh.Client, затем download → существующая ELF-валидация. Прогресс через новую опцию `InstallOptions.Step` (зеркало `Dim` из Task 6); server не импортирует cli. Адаптация: `version.Version` вместо `version.Build()` из плана (Build() — форматированная строка, не тег).
+Ревью (2026-07-03): spec ✅, quality Approved. Minor для финального ревью: (a) скачивание в фиксированный `os.TempDir()/fastdeployd` без cleanup и O_EXCL (так в плане; follow-up — MkdirTemp+RemoveAll); (b) dev-guard дёшево юнит-тестируется, но не покрыт — стоит добавить; (c) probe/download проверить в e2e (Task 17).
 
 ## Как продолжить с нуля
 
