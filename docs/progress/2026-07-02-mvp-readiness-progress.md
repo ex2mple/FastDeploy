@@ -18,7 +18,7 @@
 | 7 | Дружелюбные ошибки конфига | ✅ done | `0e812be` |
 | 8 | Полировка визарда fd init | ✅ done | `9f200c7` |
 | 9 | fd help <command> | ✅ done | `de70b5b` |
-| 10 | build.sh release матрица | — | |
+| 10 | build.sh release матрица | ✅ done | `fac7ffd` |
 | 11 | GitHub Actions CI+release | — | |
 | 12 | install.sh | — | |
 | 13 | Автозагрузка агента из релиза | — | |
@@ -64,6 +64,10 @@
 ### Task 9 (de70b5b) — Фаза 2 завершена
 `commandHelp` (12 команд), `helpTopics()` (sort.Strings — детерминированный список), `printCommandHelp`; ветка `case "help", "--help", "-h"` с exit 2 + список тем для неизвестного топика; новый `printHelp` с Quick start; мёртвый `notImplemented` удалён (grep: вызовов не было). Тексты — из плана дословно (проверено ревьюером посимвольно). 3 новых теста.
 Ревью (2026-07-03): spec ✅, quality Approved. Minor: `fd help deploy extra-junk` молча игнорирует хвост (так в плане); тест unknown-topic проверяет `available:` подстрокой, не весь список.
+
+### Task 10 (fac7ffd)
+`scripts/build.sh release`: dist/ пересоздаётся, матрица fd darwin/linux × amd64/arm64 (в каждом tar.gz — `fd` + `fast-deploy`, копия корректна: main.go байт-идентичны), fastdeployd linux amd64/arm64 голыми бинарями, `shasum -a 256 -- * > checksums.txt` (чистые имена без `./`, без self-reference — пригодно для `shasum -c` в install.sh). Обычная сборка без аргументов не изменилась. Makefile: цель `release` + .PHONY. `.gitignore`: `/dist/`. Прогнано: `VERSION=v0.0.0-test make release` → 7 файлов, `shasum -c` OK.
+Ревью (2026-07-03): spec ✅, quality Approved. Minor: `shasum` — perl-скрипт (на ubuntu-latest есть); `rm -r` без `-f`.
 
 ## Как продолжить с нуля
 
