@@ -494,6 +494,169 @@ func TestPlanDefaultComposeProjectIsolatesTargets(t *testing.T) {
 	}
 }
 
+func TestLoadProjectMissingFileSuggestsInit(t *testing.T) {
+	_, err := LoadProject(filepath.Join(t.TempDir(), "fast-deploy.yaml"))
+	if err == nil {
+		t.Fatalf("LoadProject() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "fd init") {
+		t.Fatalf("LoadProject() error = %q, want hint to run fd init", err.Error())
+	}
+}
+
+func TestValidateAppNameErrorIsHuman(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "My App!"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/shop.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatalf("Validate() error = nil, want invalid app name")
+	}
+	if !strings.Contains(err.Error(), "lowercase letters") {
+		t.Fatalf("Validate() error = %q, want it to contain %q", err.Error(), "lowercase letters")
+	}
+	if strings.Contains(err.Error(), "^[a-z0-9]") {
+		t.Fatalf("Validate() error = %q, should not leak the raw regexp", err.Error())
+	}
+}
+
+func TestValidationErrorsAreHumanReadable(t *testing.T) {
+	baseTargets := map[string]Target{"production": {Host: "prod-vps"}}
+	baseSource := Source{Type: "git", Repo: "https://github.com/example/shop.git"}
+	baseCompose := Compose{Files: []string{"docker-compose.yml"}}
+
+	tests := []struct {
+		name    string
+		cfg     Config
+		want    string
+		notWant string
+	}{
+		{
+			name: "unsupported version",
+			cfg: Config{
+				Version: "2",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: baseCompose,
+			},
+			want: `set: version: "1"`,
+		},
+		{
+			name: "invalid target name",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: map[string]Target{"Production!": {Host: "prod-vps"}},
+				Source:  baseSource,
+				Compose: baseCompose,
+			},
+			want:    "lowercase letters",
+			notWant: "^[a-z0-9]",
+		},
+		{
+			name: "missing target host",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: map[string]Target{"production": {}},
+				Source:  baseSource,
+				Compose: baseCompose,
+			},
+			want: "the SSH destination of your server",
+		},
+		{
+			name: "invalid compose project",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: Compose{Files: []string{"docker-compose.yml"}, Project: "Bad Project!"},
+			},
+			want:    "lowercase letters",
+			notWant: "^[a-z0-9]",
+		},
+		{
+			name: "invalid compose pull",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: Compose{Files: []string{"docker-compose.yml"}, Pull: "sometimes"},
+			},
+			want: "use one of: missing, always, never",
+		},
+		{
+			name: "invalid auth secret",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source: Source{
+					Type: "git",
+					Repo: "https://github.com/example/shop.git",
+					Auth: Auth{Method: "https_token", Secret: "bad secret!"},
+				},
+				Compose: baseCompose,
+			},
+			want:    "letters, digits and '_'",
+			notWant: "[A-Za-z_]",
+		},
+		{
+			name: "invalid env required key",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: baseCompose,
+				Env:     Env{Required: []string{"bad key!"}},
+			},
+			want:    "letters, digits and '_'",
+			notWant: "[A-Za-z_]",
+		},
+		{
+			name: "invalid route name",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: baseCompose,
+				Routes: []Route{
+					{Name: "Bad Route!", Host: "shop.example.com", Service: "web", Port: 8080},
+				},
+			},
+			want:    "lowercase letters",
+			notWant: "^[a-z0-9]",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.Validate()
+			if err == nil {
+				t.Fatalf("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate() error = %q, want it to contain %q", err.Error(), tt.want)
+			}
+			if tt.notWant != "" && strings.Contains(err.Error(), tt.notWant) {
+				t.Fatalf("Validate() error = %q, should not contain raw regexp %q", err.Error(), tt.notWant)
+			}
+		})
+	}
+}
+
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
