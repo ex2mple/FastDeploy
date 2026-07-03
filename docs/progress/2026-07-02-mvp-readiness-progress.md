@@ -14,7 +14,7 @@
 | 3 | Дефолт compose.project = app-target | ✅ done | `242e847`, `b154ee8` |
 | 4 | fd init минимальный конфиг | ✅ done | `cdbe7ef` |
 | 5 | ANSI-стайлер ui.go | ✅ done | `5615eed` |
-| 6 | Стайлер в выводе CLI/install | — | |
+| 6 | Стайлер в выводе CLI/install | ✅ done | `ac3718f` |
 | 7 | Дружелюбные ошибки конфига | — | |
 | 8 | Полировка визарда fd init | — | |
 | 9 | fd help <command> | — | |
@@ -48,6 +48,10 @@
 ### Task 5 (5615eed)
 `internal/cli/ui.go`: styler (heading/step/ok/fail/dim/note), `stepf`, `stylingEnabled` (NO_COLOR → TERM=dumb → *os.File → Stat → ModeCharDevice), без новых зависимостей. Тесты: non-TTY plain, forced-ANSI, NO_COLOR; проходят с `-race`, vet чистый.
 Ревью: spec ✅, quality ✅ (ready to merge). Заметки для Task 6: в `internal/server` передавать метод-значение `s.dim` (`func(string) string`), а не структуру styler (она неэкспортируемая — план «передай стайлер параметром» буквально не сработает через границу пакета); опционально сделать `stepf` методом для симметрии; добавить в Task 6 тест, что вывод dimWriter через `s.dim` остаётся plain при выключенном стайлинге.
+
+### Task 6 (ac3718f)
+Стайлер вплетён в CLI: ошибки `Main` через `errs.fail` (красный ✗), connecting-строки через `st.stepf`, визард `fd server init` (heading/step/note, `st.ok("Server is ready")`), `dimWriter` + `InstallOptions.Dim func(string) string` (через границу пакета — метод-значение `newStyler(trace).dim`), шаги бутстрапа `[1/4]..[4/4]`. Тесты: `TestDimWriterPrefixesEachLine`, `TestDimWriterWithDisabledStylerStaysPlain`.
+Ревью (2026-07-03): spec ✅, quality Approved. Minor-замечания для финального ревью ветки: (a) `dimWriter.Write` предполагает целые строки в каждом Write — чанк SSH-stderr, оборванный посреди строки, ломает префиксы (косметика); (b) пустой/`"\n"`-write даёт лишнюю строку `  │ `; (c) прыжок нумерации `[2/4]`→`[4/4]` при пропуске verify-шага читается как пропавший шаг — лучше динамический тотал; (d) `stepf` получает writer дважды (через receiver и аргумент) — унаследованная форма, можно сложить в styler.
 
 ## Как продолжить с нуля
 
