@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -505,5 +506,44 @@ func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
+	}
+}
+
+func TestHelpDeployPrintsCommandHelp(t *testing.T) {
+	var out bytes.Buffer
+	code := Main([]string{"help", "deploy"}, strings.NewReader(""), &out, io.Discard)
+	if code != 0 || !strings.Contains(out.String(), "fd deploy [target]") || !strings.Contains(out.String(), "Deploys") {
+		t.Fatalf("unexpected help deploy output: %s", out.String())
+	}
+}
+
+func TestHelpUnknownTopicFails(t *testing.T) {
+	var out, stderr bytes.Buffer
+	code := Main([]string{"help", "nosuch"}, strings.NewReader(""), &out, &stderr)
+	if code != 2 {
+		t.Fatalf("Main() code = %d, want 2", code)
+	}
+	errMsg := stderr.String()
+	if !strings.Contains(errMsg, `unknown help topic "nosuch"`) {
+		t.Fatalf("stderr missing 'unknown help topic \"nosuch\"': %q", errMsg)
+	}
+	if !strings.Contains(errMsg, "available:") {
+		t.Fatalf("stderr missing available topics list: %q", errMsg)
+	}
+}
+
+func TestGeneralHelpHasQuickStart(t *testing.T) {
+	var out bytes.Buffer
+	code := Main([]string{"help"}, strings.NewReader(""), &out, io.Discard)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, want 0", code)
+	}
+	help := out.String()
+	if !strings.Contains(help, "Quick start") {
+		t.Fatalf("help missing 'Quick start': %q", help)
+	}
+	// Verify command descriptions are in the general help
+	if !strings.Contains(help, "init") || !strings.Contains(help, "deploy") {
+		t.Fatalf("help missing command descriptions: %q", help)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -37,6 +38,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	errs := newStyler(stderr)
 	switch args[0] {
 	case "help", "--help", "-h":
+		if len(args) > 1 {
+			if !printCommandHelp(stdout, args[1]) {
+				fmt.Fprintf(stderr, "unknown help topic %q\n\navailable: %s\n", args[1], strings.Join(helpTopics(), ", "))
+				return 2
+			}
+			return 0
+		}
 		printHelp(stdout)
 		return 0
 	case "version", "--version":
@@ -1243,35 +1251,114 @@ func promptYesNo(reader *bufio.Reader, stdout io.Writer, label string, def bool)
 	}
 }
 
-func notImplemented(stderr io.Writer, command string) int {
-	fmt.Fprintf(stderr, "fd %s: command stub exists, implementation is pending\n", command)
-	return 2
+var commandHelp = map[string]string{
+	"init": `fd init
+fd init -template <angular|react|vue>
+
+Creates fast-deploy.yaml in the current directory through a short wizard.
+With -template it also scaffolds a production Dockerfile, docker-compose.yml
+and nginx config for a static frontend.
+
+You need: an app name, your server's SSH address, the Git repo URL and a domain.
+`,
+	"deploy": `fd deploy [target]
+
+Deploys the app to a target from fast-deploy.yaml (default: production).
+The server pulls your Git repo, generates HTTPS routing for your routes,
+and runs docker compose up -d. Nothing is built or uploaded from your laptop.
+
+Before the first deploy, prepare the server once: fd server init <host>.
+`,
+	"info": `fd info
+
+Shows how FastDeploy understands your fast-deploy.yaml: resolved targets,
+compose files, routes and defaults. Read-only, does not connect anywhere.
+`,
+	"list": `fd list <target>
+
+Lists Docker Compose projects FastDeploy manages on the target server.
+`,
+	"status": `fd status <target>
+
+Shows the running containers of the target (docker compose ps on the server).
+`,
+	"logs": `fd logs <target>
+
+Prints recent container logs from the target (docker compose logs snapshot).
+`,
+	"restart": `fd restart <target>
+
+Restarts the app's containers on the target (docker compose restart).
+`,
+	"stop": `fd stop <target>
+
+Stops the app's containers on the target (docker compose stop). Data volumes
+are kept; run fd deploy to start again.
+`,
+	"env": `fd env push <target> <file>
+fd env list <target>
+
+push uploads an env file (KEY=VALUE lines) to the server's secret store for
+that target. The values are injected into your services on the next deploy.
+Values never go through Git. list shows stored keys (never values).
+`,
+	"secret": `fd secret set <target> <key>
+
+Sets one secret value for the target (prompted, hidden input). Overrides the
+same key from fd env push on deploy.
+`,
+	"version": `fd version
+
+Prints the fd version and agent protocol number.
+`,
+	"server": `fd server <subcommand>
+
+Server management. Run fd server help for details.
+`,
+}
+
+func helpTopics() []string {
+	topics := make([]string, 0, len(commandHelp))
+	for name := range commandHelp {
+		topics = append(topics, name)
+	}
+	sort.Strings(topics)
+	return topics
+}
+
+func printCommandHelp(stdout io.Writer, topic string) bool {
+	text, ok := commandHelp[topic]
+	if !ok {
+		return false
+	}
+	fmt.Fprint(stdout, text)
+	return true
 }
 
 func printHelp(stdout io.Writer) {
-	fmt.Fprint(stdout, `FastDeploy
+	fmt.Fprint(stdout, `FastDeploy — deploy Docker Compose apps to your own server over SSH.
 
-Usage:
-  fd init
-  fd init -template <angular|react|vue>
-  fd info
-  fd deploy [target]
-  fd list <target>
-  fd status <target>
-  fd logs <target>
-  fd restart <target>
-  fd stop <target>
-  fd env push <target> <file>
-  fd env list <target>
-  fd secret set <target> <key>
-  fd server init <host-or-server>     # interactive server setup wizard
-  fd server info <host-or-server>
-  fd server install <host>
-  fd server git-key create <host-or-server> --app <app>
-  fd server git-key show <host-or-server> --app <app>
-  fd server git-test <host-or-server> --app <app> [--repo <git-url>]
+Quick start:
+  fd init                     create fast-deploy.yaml for this project
+  fd server init <host>       prepare a fresh server (Docker, HTTPS, agent)
+  fd deploy production        deploy
 
-Target commands (deploy, status, logs, restart, stop, list) accept:
+Commands:
+  init                 create fast-deploy.yaml (wizard; -template for SPA scaffold)
+  deploy [target]      deploy a target (default: production)
+  info                 show the resolved local config
+  status <target>      show running containers on the server
+  logs <target>        show recent container logs
+  restart <target>     restart the app's containers
+  stop <target>        stop the app's containers
+  list <target>        list managed compose projects on the server
+  env push|list        upload / inspect environment values for a target
+  secret set           set a single secret value for a target
+  server ...           server setup and info (see: fd server help)
+  version              print version
+  help [command]       help for a command
+
+SSH options for target commands (deploy, status, logs, restart, stop, list):
   --ssh-user <user>  --ssh-port <port>  --identity-file <path>
   --ask-pass         (prompt once for a password, reused per command)
   --forward-agent
