@@ -192,7 +192,35 @@ func runServerGitTest(args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s\n\n%s", resp.Error, gitAccessFailureHelp(host, git))
 	}
 	fmt.Fprintf(stdout, "Git access verified for %s.\n", git.App)
+	if target := deployTargetForHost(host); target != "" {
+		fmt.Fprintf(stdout, "Next: run `fd deploy %s`.\n", target)
+	} else {
+		fmt.Fprintln(stdout, "Next: run `fd deploy <target>` from the project directory.")
+	}
 	return nil
+}
+
+// deployTargetForHost reports the first target in the local fast-deploy.yaml
+// whose host matches, so git-test output can suggest the exact next command.
+// Empty when there is no local config or no target points at the host.
+func deployTargetForHost(host string) string {
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
+	}
+	cfg, err := config.LoadProject(config.DefaultConfigFilename)
+	if err != nil {
+		return ""
+	}
+	for _, name := range cfg.TargetNames() {
+		plan, err := cfg.Plan(name)
+		if err != nil {
+			continue
+		}
+		if plan.Target.Host == host {
+			return name
+		}
+	}
+	return ""
 }
 
 // runInstall performs the lower-level server bootstrap. It is a package
@@ -430,6 +458,7 @@ func wizardProjectFollowUp(reader *bufio.Reader, stdout io.Writer, cfg *config.C
 		fmt.Fprintf(stdout, "Git access verified. Next: run `fd deploy %s`.\n", matched)
 	} else {
 		fmt.Fprintln(stdout, "Git access verified.")
+		fmt.Fprintf(stdout, "Next: point targets.<name>.host at %s in fast-deploy.yaml, then run `fd deploy <name>`.\n", options.Host)
 	}
 	return nil
 }

@@ -538,6 +538,42 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+func TestDeployTargetForHost(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n")
+	writeFile(t, filepath.Join(dir, "fast-deploy.yaml"), `version: "1"
+app:
+  name: shop
+targets:
+  production:
+    host: 165.232.80.9
+source:
+  type: git
+  repo: https://github.com/example/shop.git
+compose:
+  files:
+    - docker-compose.yml
+`)
+	chdir(t, dir)
+
+	if got := deployTargetForHost("165.232.80.9"); got != "production" {
+		t.Fatalf("deployTargetForHost() = %q, want %q", got, "production")
+	}
+	if got := deployTargetForHost("root@165.232.80.9"); got != "production" {
+		t.Fatalf("deployTargetForHost(user@host) = %q, want %q", got, "production")
+	}
+	if got := deployTargetForHost("10.0.0.1"); got != "" {
+		t.Fatalf("deployTargetForHost(no match) = %q, want empty", got)
+	}
+}
+
+func TestDeployTargetForHostWithoutConfig(t *testing.T) {
+	chdir(t, t.TempDir())
+	if got := deployTargetForHost("165.232.80.9"); got != "" {
+		t.Fatalf("deployTargetForHost() = %q, want empty without config", got)
+	}
+}
+
 func TestHelpDeployPrintsCommandHelp(t *testing.T) {
 	var out bytes.Buffer
 	code := Main([]string{"help", "deploy"}, strings.NewReader(""), &out, io.Discard)
