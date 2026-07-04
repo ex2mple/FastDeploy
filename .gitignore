@@ -17,3 +17,6 @@ docs/superpowers/
 /docs/progress/
 /docs/e2e.md
 /docs/superpowers/
+
+# Local development helpers (kept local, not published)
+/scripts/dev-install.sh
