@@ -680,7 +680,46 @@ func runDeploy(args []string, stdout io.Writer) error {
 	}
 
 	options = applyPlanToOptions(options, plan)
-	return invokeAgent(stdout, options, agent.Request{Command: "deploy", Plan: &plan})
+	response, err := invokeAgentResponseWithTrace(options, agent.Request{Command: "deploy", Plan: &plan}, stdout)
+	if err != nil {
+		return err
+	}
+	if !response.OK {
+		return errors.New(response.Error)
+	}
+	if response.Message != "" {
+		fmt.Fprintln(stdout, newStyler(stdout).ok(response.Message))
+	}
+	printRouteURLs(stdout, plan.Routes)
+	return nil
+}
+
+// printRouteURLs prints the public URL of each configured route so the
+// operator can open the deployed app right away.
+func printRouteURLs(w io.Writer, routes []config.NormalizedRoute) {
+	first := true
+	for _, route := range routes {
+		if route.Host == "" {
+			continue
+		}
+		if first {
+			fmt.Fprintln(w)
+			first = false
+		}
+		fmt.Fprintf(w, "  App is live at: %s\n", routeURL(route))
+	}
+}
+
+func routeURL(route config.NormalizedRoute) string {
+	scheme := "http"
+	if route.TLS.Enabled {
+		scheme = "https"
+	}
+	path := route.PathPrefix
+	if path == "/" {
+		path = ""
+	}
+	return scheme + "://" + route.Host + path
 }
 
 func runEnv(args []string, stdout io.Writer) error {

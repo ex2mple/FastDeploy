@@ -576,3 +576,60 @@ func TestGeneralHelpHasQuickStart(t *testing.T) {
 		t.Fatalf("help missing command descriptions: %q", help)
 	}
 }
+
+func TestRouteURL(t *testing.T) {
+	cases := []struct {
+		name  string
+		route config.NormalizedRoute
+		want  string
+	}{
+		{
+			name:  "tls enabled",
+			route: config.NormalizedRoute{Host: "shop.example.com", TLS: config.RouteTLS{Enabled: true}},
+			want:  "https://shop.example.com",
+		},
+		{
+			name:  "tls disabled",
+			route: config.NormalizedRoute{Host: "shop.example.com"},
+			want:  "http://shop.example.com",
+		},
+		{
+			name:  "path prefix",
+			route: config.NormalizedRoute{Host: "shop.example.com", PathPrefix: "/api", TLS: config.RouteTLS{Enabled: true}},
+			want:  "https://shop.example.com/api",
+		},
+		{
+			name:  "root path prefix dropped",
+			route: config.NormalizedRoute{Host: "shop.example.com", PathPrefix: "/", TLS: config.RouteTLS{Enabled: true}},
+			want:  "https://shop.example.com",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := routeURL(tc.route); got != tc.want {
+				t.Fatalf("routeURL() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrintRouteURLs(t *testing.T) {
+	var buf bytes.Buffer
+	printRouteURLs(&buf, []config.NormalizedRoute{
+		{Host: "shop.example.com", TLS: config.RouteTLS{Enabled: true}},
+		{Host: "admin.example.com"},
+		{Host: ""}, // hostless route must be skipped
+	})
+	want := "\n  App is live at: https://shop.example.com\n  App is live at: http://admin.example.com\n"
+	if buf.String() != want {
+		t.Fatalf("printRouteURLs() = %q, want %q", buf.String(), want)
+	}
+}
+
+func TestPrintRouteURLsNoRoutes(t *testing.T) {
+	var buf bytes.Buffer
+	printRouteURLs(&buf, nil)
+	if buf.String() != "" {
+		t.Fatalf("expected no output for zero routes, got %q", buf.String())
+	}
+}
