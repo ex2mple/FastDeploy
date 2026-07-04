@@ -812,11 +812,22 @@ func invokeAgentResponseWithTrace(options ssh.Options, req agent.Request, trace 
 		return agent.Response{}, err
 	}
 
+	var stderr io.Writer
+	var progress *collapsingWriter
 	if trace != nil {
 		newStyler(trace).stepf(trace, "%s: connecting to %s", req.Command, destinationLabel(options))
+		progress = newCollapsingWriter(trace)
+		stderr = progress
 	}
-	output, err := (ssh.Client{Options: options, Stderr: trace}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
-	return decodeAgentResponse(output, err)
+	output, err := (ssh.Client{Options: options, Stderr: stderr}).Run(context.Background(), []string{"fastdeployd"}, request.Bytes())
+	response, err := decodeAgentResponse(output, err)
+	if progress != nil {
+		progress.finish()
+		if err != nil || !response.OK {
+			progress.replayOnFailure()
+		}
+	}
+	return response, err
 }
 
 func decodeAgentResponse(output []byte, runErr error) (agent.Response, error) {
