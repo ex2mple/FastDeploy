@@ -1,7 +1,20 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" alt="FastDeploy logo" width="104">
+
 # FastDeploy
 
-Deploy your Docker Compose app to your own $5 VPS with three commands. HTTPS,
-Git pulls and secrets included. No Kubernetes, no CI required.
+**Deploy your Docker Compose app to your own $5 VPS with three commands.**<br>
+HTTPS, Git pulls and secrets included. No Kubernetes, no CI required.
+
+[![CI](https://github.com/ex2mple/FastDeploy/actions/workflows/ci.yml/badge.svg)](https://github.com/ex2mple/FastDeploy/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ex2mple/FastDeploy)](https://github.com/ex2mple/FastDeploy/releases/latest)
+[![Go](https://img.shields.io/github/go-mod/go-version/ex2mple/FastDeploy)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**English** · [Русский](README.ru.md)
+
+</div>
 
 The CLI ships as `fd`; `fast-deploy` is the same binary under a longer name.
 
@@ -29,7 +42,9 @@ or build from source (see [Build from source](#build-from-source) below).
 fd init
 ```
 Creates `fast-deploy.yaml` in the current project through a short interactive
-wizard (app name, server, Git repo, compose file, service, domain).
+wizard (app name, server, Git repo, compose file, service, domain). Add
+`--template <angular|react|vue>` to also scaffold a production Dockerfile,
+`docker-compose.yml` and nginx config for a static frontend.
 
 ```bash
 fd server init root@YOUR_SERVER_IP
@@ -48,6 +63,7 @@ fd deploy production
 ```
 Pulls your repo on the server, generates HTTPS routing for your routes, and
 runs `docker compose up -d`. Nothing is built or uploaded from your laptop.
+Prints the live URL of each route once the deploy succeeds.
 
 ## Example `fast-deploy.yaml`
 
