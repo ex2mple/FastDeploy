@@ -10,3 +10,14 @@ docs/superpowers/
 /fd
 /fast-deploy
 /fastdeployd
+/dist/
+
+# Internal working notes (kept local, not published)
+/RUNTIME-API-CONFIG-PLAN.md
+/docs/implementation-plan.md
+/docs/progress/
+/docs/e2e.md
+/docs/superpowers/
+
+# Local development helpers (kept local, not published)
+/scripts/dev-install.sh

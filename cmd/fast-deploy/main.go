@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"fastdeploy/internal/cli"
+	"github.com/ex2mple/FastDeploy/internal/cli"
 )
 
 func main() {

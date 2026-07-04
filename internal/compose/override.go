@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/config"
 
 	"gopkg.in/yaml.v3"
 )

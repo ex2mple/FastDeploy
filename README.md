@@ -1,115 +1,130 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" alt="FastDeploy logo" width="104">
+
 # FastDeploy
 
-FastDeploy is a deployment helper for Docker Compose based projects.
+**Deploy your Docker Compose app to your own $5 VPS with three commands.**<br>
+HTTPS, Git pulls and secrets included. No Kubernetes, no CI required.
 
-The short command is `fd`. The long command `fast-deploy` is a required alias.
+[![CI](https://github.com/ex2mple/FastDeploy/actions/workflows/ci.yml/badge.svg)](https://github.com/ex2mple/FastDeploy/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ex2mple/FastDeploy)](https://github.com/ex2mple/FastDeploy/releases/latest)
+[![Go](https://img.shields.io/github/go-mod/go-version/ex2mple/FastDeploy)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-The target model is:
+**English** · [Русский](README.ru.md)
 
-- a server-side helper binary installed on each VPS, invoked per command over SSH (no long-running daemon, no open ports);
-- local CLI commands transported over SSH;
-- one global Traefik instance per server;
-- isolated Docker Compose projects;
-- project code pulled on the server through Git;
-- secrets stored outside Git in the FastDeploy server store;
-- no public host ports for application services by default.
+</div>
 
-SSH access to the VPS is handled by the user's local OpenSSH setup by default:
-`~/.ssh/config`, SSH agent, or an explicit CLI option. Git access for private
-repositories is handled separately on the server through deploy keys, forwarded
-SSH agent access, or an HTTPS token stored in the server secret store.
+The CLI ships as `fd`; `fast-deploy` is the same binary under a longer name.
 
-Password-based first access is supported through `fd server init`. Passwords are
-used for the current SSH session only and must not be saved by FastDeploy.
+## Install
 
-## Minimal Workflow
+```bash
+curl -fsSL https://raw.githubusercontent.com/ex2mple/FastDeploy/main/install.sh | sh
+```
 
-Create or update `fast-deploy.yaml` in an existing project:
+This downloads a prebuilt `fd` (and the `fast-deploy` alias) for macOS or Linux
+from GitHub Releases and installs them to `/usr/local/bin` (or `~/.local/bin`
+if that isn't writable).
+
+Alternatively, with a Go toolchain installed:
+
+```bash
+go install github.com/ex2mple/FastDeploy/cmd/fd@latest
+```
+
+or build from source (see [Build from source](#build-from-source) below).
+
+## Quick start
 
 ```bash
 fd init
 ```
-
-This starts a guided project wizard. It detects Compose files, asks for app name,
-targets, Git source, routes, domain names, and TLS preferences, then writes
-`fast-deploy.yaml`.
-
-For static frontend projects, scaffold the production container and FastDeploy
-defaults in one step:
+Creates `fast-deploy.yaml` in the current project through a short interactive
+wizard (app name, server, Git repo, compose file, service, domain). Add
+`--template <angular|react|vue>` to also scaffold a production Dockerfile,
+`docker-compose.yml` and nginx config for a static frontend.
 
 ```bash
-fd init -template angular
-fd init -template react
-fd init -template vue
+fd server init root@YOUR_SERVER_IP
 ```
-
-These template modes write `Dockerfile`, `docker-compose.yml`, `nginx.conf`,
-`.dockerignore`, and `fast-deploy.yaml`. They use a `web` service on internal
-port `80`; FastDeploy still handles Traefik, TLS, and public routing.
-
-Bootstrap a VPS with an interactive wizard:
+Prepares a fresh server over SSH: installs Docker, Compose, Traefik for
+HTTPS, and the FastDeploy agent.
 
 ```bash
-fd server init root@example.com
+fd env push production .env.production   # optional
 ```
-
-This guides SSH login, optional password-based first access, SSH key setup,
-Docker/Compose/Traefik installation, FastDeploy agent setup, and optional Git
-deploy key setup for private repositories. This prepares the server; it does not
-create or imply a project target named `production`.
-
-If the VPS is already prepared, skip this step and deploy to any target that
-points at that server.
-
-Push production environment values to the server:
-
-```bash
-fd env push production .env.production
-```
-
-Deploy:
+Uploads environment values to the server's secret store; they never go
+through Git and are injected into your services on deploy.
 
 ```bash
 fd deploy production
 ```
+Pulls your repo on the server, generates HTTPS routing for your routes, and
+runs `docker compose up -d`. Nothing is built or uploaded from your laptop.
+Prints the live URL of each route once the deploy succeeds.
 
-Inspect:
+## Example `fast-deploy.yaml`
 
-```bash
-fd info
-fd server info root@example.com
-fd list production
-fd status production
-fd logs production
+This is what `fd init` writes for a project with one HTTP service:
+
+```yaml
+version: "1"
+
+app:
+  name: myapp
+
+targets:
+  production:
+    host: my-vps
+
+source:
+  type: git
+  repo: git@github.com:me/app.git
+
+routes:
+  - host: example.com
+    service: web
+    port: 3000
 ```
 
-Get command help:
+Everything else is a sane default: the Compose file is found automatically
+(`docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, or
+`compose.yaml`), HTTPS is issued through Let's Encrypt, and the Compose
+project name defaults to `<app>-<target>`.
 
-```bash
-fd help
-fd help deploy
-fd server help
-```
+## How it works
 
-The equivalent long command must work too:
+- A stateless helper binary is installed on the server and invoked per
+  command over SSH — no long-running daemon, no open ports beyond SSH and
+  web (80/443).
+- One shared Traefik instance per server handles routing and TLS for every
+  app deployed to it.
+- Each app/target runs as its own isolated Docker Compose project.
+- Project code is pulled on the server through Git, not uploaded from your
+  machine.
+- Secrets live outside Git, in the server's secret store (`fd env push`,
+  `fd secret set`).
 
-```bash
-fast-deploy deploy production
-```
+SSH access uses your local OpenSSH setup by default (`~/.ssh/config`, SSH
+agent, or explicit `--ssh-user`/`--identity-file` flags). `fd server init`
+also supports password-based first access for servers with no key set up
+yet; the password is used for that session only and is never saved.
 
-## Build
+Run `fd help` or `fd help <command>` for the full command list and details.
 
-Build the local CLI aliases and the Linux server agent:
+## Build from source
 
 ```bash
 make build
 ```
 
-This writes:
+Writes:
 
 - `bin/fd`
 - `bin/fast-deploy`
-- `bin/fastdeployd` for `linux/amd64`
+- `bin/fastdeployd` (the server agent, for `linux/amd64`)
 
 Override release metadata when needed:
 
@@ -117,73 +132,15 @@ Override release metadata when needed:
 VERSION=v0.1.0 make build
 ```
 
-Install the rebuilt server agent:
+`fd server init`/`fd server install` downloads the matching `fastdeployd`
+release automatically. A binary built from source without a release
+`VERSION` has no release to download, so point it at your own build:
 
 ```bash
 bin/fd server install root@example.com --agent-binary bin/fastdeployd
 ```
 
-## Example `fast-deploy.yaml`
-
-```yaml
-version: "1"
-
-app:
-  name: my-api
-
-targets:
-  production:
-    host: my-vps
-    compose:
-      project: my-api-production
-    env:
-      profile: production
-    routes:
-      - host: api.example.com
-        service: backend
-        port: 8080
-        tls:
-          enabled: true
-          certResolver: letsencrypt
-
-  staging:
-    host: my-vps
-    source:
-      ref: develop
-    compose:
-      project: my-api-staging
-      profiles:
-        - staging
-    env:
-      profile: staging
-    routes:
-      - host: staging-api.example.com
-        service: backend
-        port: 8080
-        tls:
-          enabled: true
-          certResolver: letsencrypt
-
-source:
-  type: git
-  repo: git@github.com:example/my-api.git
-  ref: main
-  auth:
-    method: server_ssh_key
-
-compose:
-  project: my-api
-  files:
-    - docker-compose.yml
-
-env:
-  profile: production
-```
-
-The application `docker-compose.yml` should remain usable manually. FastDeploy generates an additional Compose override file on the server with Traefik labels, the shared proxy network, and injected env files.
-
 ## Documentation
 
 - [Architecture and `fast-deploy.yaml` specification](docs/fast-deploy-yaml.md)
-- [Implementation plan for the next agent](docs/implementation-plan.md)
 - [JSON Schema](schemas/fast-deploy.schema.json)

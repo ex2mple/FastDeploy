@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -145,6 +146,69 @@ compose:
 	}
 }
 
+func TestLoadProjectDetectsComposeFileWhenOmitted(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), "services: {}\n")
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: myapp
+targets:
+  production:
+    host: my-vps
+source:
+  type: git
+  repo: https://github.com/example/app.git
+`)
+
+	cfg, err := LoadProject(path)
+	if err != nil {
+		t.Fatalf("LoadProject() error = %v", err)
+	}
+	if len(cfg.Compose.Files) != 1 || cfg.Compose.Files[0] != "docker-compose.yml" {
+		t.Fatalf("Compose.Files = %#v, want [docker-compose.yml]", cfg.Compose.Files)
+	}
+}
+
+func TestDetectComposeFileSkipsDirectories(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "docker-compose.yml"), 0o755); err != nil {
+		t.Fatalf("Mkdir() error = %v", err)
+	}
+	writeFile(t, filepath.Join(dir, "compose.yml"), "services: {}\n")
+
+	name, ok := DetectComposeFile(dir)
+	if !ok {
+		t.Fatalf("DetectComposeFile() ok = false, want true")
+	}
+	if name != "compose.yml" {
+		t.Fatalf("DetectComposeFile() = %q, want compose.yml", name)
+	}
+}
+
+func TestLoadProjectFailsWithoutAnyComposeFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fast-deploy.yaml")
+	writeFile(t, path, `version: "1"
+app:
+  name: myapp
+targets:
+  production:
+    host: my-vps
+source:
+  type: git
+  repo: https://github.com/example/app.git
+`)
+
+	_, err := LoadProject(path)
+	if err == nil {
+		t.Fatalf("LoadProject() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "no Docker Compose file found") {
+		t.Fatalf("LoadProject() error = %q, want it to contain %q", err.Error(), "no Docker Compose file found")
+	}
+}
+
 func TestLoadProjectRejectsUnsafeComposeFilePaths(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "fast-deploy.yaml")
@@ -280,6 +344,316 @@ func TestPlanDefaultsHTTPSAuthToNone(t *testing.T) {
 	}
 	if plan.Env.Profile != "production" {
 		t.Fatalf("Env.Profile = %q, want production", plan.Env.Profile)
+	}
+}
+
+func TestPlanDefaultsComposeProjectToAppDashTarget(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "myapp-production" {
+		t.Fatalf("Compose.Project = %q, want myapp-production", plan.Compose.Project)
+	}
+}
+
+func TestPlanRespectsExplicitComposeProject(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}, Project: "custom-project"},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "custom-project" {
+		t.Fatalf("Compose.Project = %q, want custom-project", plan.Compose.Project)
+	}
+}
+
+func TestPlanSanitizesDotsInDefaultComposeProject(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "my.api"},
+		Targets: map[string]Target{
+			"eu.west": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("eu.west")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "my-api-eu-west" {
+		t.Fatalf("Compose.Project = %q, want my-api-eu-west", plan.Compose.Project)
+	}
+}
+
+func TestComposeProjectDefaultSanitizesDots(t *testing.T) {
+	cases := []struct {
+		app    string
+		target string
+		want   string
+	}{
+		{"myapp", "production", "myapp-production"},
+		{"my.api", "production", "my-api-production"},
+		{"myapp", "eu.west", "myapp-eu-west"},
+		{"my.a.pi", "st.aging", "my-a-pi-st-aging"},
+	}
+	for _, tc := range cases {
+		if got := composeProjectDefault(tc.app, tc.target); got != tc.want {
+			t.Fatalf("composeProjectDefault(%q, %q) = %q, want %q", tc.app, tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestPlanRespectsTargetLevelComposeProject(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {
+				Host:    "prod-vps",
+				Compose: &Compose{Project: "custom-x"},
+			},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	plan, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	if plan.Compose.Project != "custom-x" {
+		t.Fatalf("Compose.Project = %q, want custom-x", plan.Compose.Project)
+	}
+}
+
+func TestPlanDefaultComposeProjectIsolatesTargets(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "myapp"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+			"staging":    {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/myapp.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	production, err := cfg.Plan("production")
+	if err != nil {
+		t.Fatalf("Plan(production) error = %v", err)
+	}
+	staging, err := cfg.Plan("staging")
+	if err != nil {
+		t.Fatalf("Plan(staging) error = %v", err)
+	}
+	if production.Compose.Project != "myapp-production" {
+		t.Fatalf("production Compose.Project = %q, want myapp-production", production.Compose.Project)
+	}
+	if staging.Compose.Project != "myapp-staging" {
+		t.Fatalf("staging Compose.Project = %q, want myapp-staging", staging.Compose.Project)
+	}
+	if production.Compose.Project == staging.Compose.Project {
+		t.Fatalf("Compose.Project collides across targets: %q", production.Compose.Project)
+	}
+}
+
+func TestLoadProjectMissingFileSuggestsInit(t *testing.T) {
+	_, err := LoadProject(filepath.Join(t.TempDir(), "fast-deploy.yaml"))
+	if err == nil {
+		t.Fatalf("LoadProject() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "fd init") {
+		t.Fatalf("LoadProject() error = %q, want hint to run fd init", err.Error())
+	}
+}
+
+func TestValidateAppNameErrorIsHuman(t *testing.T) {
+	cfg := Config{
+		Version: "1",
+		App:     App{Name: "My App!"},
+		Targets: map[string]Target{
+			"production": {Host: "prod-vps"},
+		},
+		Source:  Source{Type: "git", Repo: "https://github.com/example/shop.git"},
+		Compose: Compose{Files: []string{"docker-compose.yml"}},
+	}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatalf("Validate() error = nil, want invalid app name")
+	}
+	if !strings.Contains(err.Error(), "lowercase letters") {
+		t.Fatalf("Validate() error = %q, want it to contain %q", err.Error(), "lowercase letters")
+	}
+	if strings.Contains(err.Error(), "^[a-z0-9]") {
+		t.Fatalf("Validate() error = %q, should not leak the raw regexp", err.Error())
+	}
+}
+
+func TestValidationErrorsAreHumanReadable(t *testing.T) {
+	baseTargets := map[string]Target{"production": {Host: "prod-vps"}}
+	baseSource := Source{Type: "git", Repo: "https://github.com/example/shop.git"}
+	baseCompose := Compose{Files: []string{"docker-compose.yml"}}
+
+	tests := []struct {
+		name    string
+		cfg     Config
+		want    string
+		notWant string
+	}{
+		{
+			name: "unsupported version",
+			cfg: Config{
+				Version: "2",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: baseCompose,
+			},
+			want: `set: version: "1"`,
+		},
+		{
+			name: "invalid target name",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: map[string]Target{"Production!": {Host: "prod-vps"}},
+				Source:  baseSource,
+				Compose: baseCompose,
+			},
+			want:    "lowercase letters",
+			notWant: "^[a-z0-9]",
+		},
+		{
+			name: "missing target host",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: map[string]Target{"production": {}},
+				Source:  baseSource,
+				Compose: baseCompose,
+			},
+			want: "the SSH destination of your server",
+		},
+		{
+			name: "invalid compose project",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: Compose{Files: []string{"docker-compose.yml"}, Project: "Bad Project!"},
+			},
+			want:    "lowercase letters",
+			notWant: "^[a-z0-9]",
+		},
+		{
+			name: "invalid compose pull",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: Compose{Files: []string{"docker-compose.yml"}, Pull: "sometimes"},
+			},
+			want: "use one of: missing, always, never",
+		},
+		{
+			name: "invalid auth secret",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source: Source{
+					Type: "git",
+					Repo: "https://github.com/example/shop.git",
+					Auth: Auth{Method: "https_token", Secret: "bad secret!"},
+				},
+				Compose: baseCompose,
+			},
+			want:    "letters, digits and '_'",
+			notWant: "[A-Za-z_]",
+		},
+		{
+			name: "invalid env required key",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: baseCompose,
+				Env:     Env{Required: []string{"bad key!"}},
+			},
+			want:    "letters, digits and '_'",
+			notWant: "[A-Za-z_]",
+		},
+		{
+			name: "invalid route name",
+			cfg: Config{
+				Version: "1",
+				App:     App{Name: "shop"},
+				Targets: baseTargets,
+				Source:  baseSource,
+				Compose: baseCompose,
+				Routes: []Route{
+					{Name: "Bad Route!", Host: "shop.example.com", Service: "web", Port: 8080},
+				},
+			},
+			want:    "lowercase letters",
+			notWant: "^[a-z0-9]",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.Validate()
+			if err == nil {
+				t.Fatalf("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate() error = %q, want it to contain %q", err.Error(), tt.want)
+			}
+			if tt.notWant != "" && strings.Contains(err.Error(), tt.notWant) {
+				t.Fatalf("Validate() error = %q, should not contain raw regexp %q", err.Error(), tt.notWant)
+			}
+		})
 	}
 }
 

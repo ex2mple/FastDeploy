@@ -428,12 +428,39 @@ Required top-level fields:
 - `version`;
 - `app`;
 - `targets`;
-- `source`;
-- `compose`.
+- `source`.
+
+`compose` is optional. If it is omitted, or `compose.files` is omitted, FastDeploy
+autodetects the first of `docker-compose.yml`, `docker-compose.yaml`,
+`compose.yml`, or `compose.yaml` found next to `fast-deploy.yaml`; if none of
+those exist, loading the config fails with an error naming the missing file.
 
 `routes` is optional for projects with no public HTTP service.
 
-## Field Reference
+## Basics
+
+This section covers the fields a normal project needs. Less common overrides
+live in [Advanced Configuration](#advanced-configuration) below.
+
+### Fields You Can Omit
+
+FastDeploy fills these in automatically. Only set them when the default is
+wrong for your project.
+
+| Field | Default | Source |
+| --- | --- | --- |
+| `compose.files` | Autodetected: first of `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml` next to `fast-deploy.yaml`. | `internal/config/config.go:36`, `config.go:204-210` |
+| `compose.project` | `<app.name>-<target>`, dots replaced with dashes. | `internal/config/config.go:302-304`, `config.go:372-378` |
+| `compose.pull` | `missing` | `internal/config/config.go:17`, `config.go:305-307` |
+| `compose.build` | `false` | `internal/config/config.go:308-311` |
+| `compose.remove_orphans` | `true` | `internal/config/config.go:312-315` |
+| `targets.<name>.port` | `22` | `internal/config/config.go:16`, `config.go:339-342` |
+| `routes[].tls.enabled` | `true` | `internal/config/config.go:574-578` |
+| `routes[].tls.certResolver` | `letsencrypt`, only while TLS is enabled. | `internal/config/config.go:18`, `config.go:577`, `config.go:586-588` |
+| `routes[].entrypoint` | `websecure` if TLS is enabled, else `web`. | `internal/config/config.go:551-558` |
+| `env.profile` | The target name, e.g. target `production` gives profile `production`. | `internal/config/config.go:326-328` |
+| `source.ref` | The repository's default branch. | `internal/deploy/deploy.go:249-268` (clone with no branch pinned, no checkout override when `ref` is empty, then `git pull`) |
+| `source.auth.method` | `server_ssh_key` for `git@`/`ssh://` remotes, otherwise `none`. | `internal/config/config.go:597-605` |
 
 ### `version`
 
@@ -486,7 +513,6 @@ Target fields:
 | `host` | string | yes | SSH host target. May include user, host alias, host name, or IP. |
 | `port` | integer | no | SSH port. Default: `22`. |
 | `user` | string | no | SSH user if not included in `host`. |
-| `app_dir` | string | no | Advanced override for server checkout path. Normal configs should omit it. |
 | `source` | object | no | Target-specific source override. Commonly `ref`. |
 | `compose` | object | no | Target-specific Compose override. Commonly `project`, `files`, or `profiles`. |
 | `routes` | array | no | Target-specific routes/domains. Overrides top-level `routes` for this target. |
@@ -496,19 +522,9 @@ Target fields:
 
 Top-level `source`, `compose`, `routes`, and `env` are defaults. A target may override them when environments need different refs, Compose profiles, domains, project names, or secret profiles.
 
-`app_dir` is intentionally not required and should not appear in normal generated configs. FastDeploy owns the server filesystem layout and should compute the checkout path automatically:
-
-```text
-/var/lib/fast-deploy/apps/<app.name>/<target.name>
-```
-
-For example, `app.name: shop` and target `staging` defaults to:
-
-```text
-/var/lib/fast-deploy/apps/shop/staging
-```
-
-The explicit `app_dir` field exists only for advanced migrations or unusual server layouts.
+A target may also set `app_dir` to override the server checkout path FastDeploy
+computes automatically; this is an advanced override — see
+[`targets.<name>.app_dir`](#targetsnameapp_dir) in Advanced Configuration.
 
 The recommended separation for multiple environments on one VPS is:
 
@@ -559,8 +575,6 @@ source:
   type: git
   repo: git@github.com:example/my-api.git
   ref: main
-  auth:
-    method: server_ssh_key
 ```
 
 Fields:
@@ -569,42 +583,35 @@ Fields:
 | --- | --- | --- | --- |
 | `type` | enum | yes | MVP supports `git`. |
 | `repo` | string | yes | Git remote URL. |
-| `ref` | string | no | Branch, tag, or commit. Default: repository default branch if omitted. |
-| `subdir` | string | no | Relative path inside the repo where Compose files live. |
-| `auth` | object | no | Git authentication method used by the server. |
+| `ref` | string | no | Branch, tag, or commit. If omitted, the repository's default branch is used. |
 
-`source.auth` fields:
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `method` | enum | no | `none`, `server_ssh_key`, `ssh_agent_forwarding`, or `https_token`. Default: `server_ssh_key` for SSH remotes, `none` for public HTTPS unless a token is configured. |
-| `secret` | string | no | Server-side secret name for token-based auth. Example: `GIT_TOKEN`. |
+`source.subdir` and `source.auth` are advanced overrides — see
+[Advanced Configuration](#advanced-configuration). Most projects need neither:
+Git auth is derived from the repo URL automatically.
 
 ### `compose`
 
-Required object.
+Optional object. If omitted, FastDeploy autodetects both the project name and
+the Compose files (see [Fields You Can Omit](#fields-you-can-omit) above).
 
 ```yaml
 compose:
   project: my-api
   files:
     - docker-compose.yml
-  profiles:
-    - production
 ```
 
 Fields:
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `project` | string | no | Docker Compose project name. Default: `app.name`. |
-| `files` | string array | yes | Compose files relative to `source.subdir` or repo root. |
-| `profiles` | string array | no | Compose profiles to enable. |
-| `pull` | enum | no | Image pull policy for deploy flow: `missing`, `always`, or `never`. Default: `missing`. |
-| `build` | boolean | no | Whether deployment may run `docker compose build`. Default: `false`. |
-| `remove_orphans` | boolean | no | Whether to pass `--remove-orphans` to `up`. Default: `true`. |
+| `project` | string | no | Docker Compose project name. Default: `<app.name>-<target>`, with dots replaced by dashes. |
+| `files` | string array | no | Compose files relative to `source.subdir` or repo root. Default: autodetected. |
 
 FastDeploy always appends its generated override after user-provided files.
+`compose.profiles`, `compose.pull`, `compose.build`, and
+`compose.remove_orphans` are advanced fields — see
+[Advanced Configuration](#advanced-configuration).
 
 ### `routes`
 
@@ -618,7 +625,6 @@ routes:
     pathPrefix: /api
     tls:
       enabled: true
-      certResolver: letsencrypt
 ```
 
 Fields:
@@ -630,37 +636,11 @@ Fields:
 | `service` | string | yes | Compose service name to expose. |
 | `port` | integer | yes | Internal container port Traefik should send traffic to. |
 | `pathPrefix` | string | no | Optional HTTP path prefix. |
-| `entrypoint` | string | no | Traefik entrypoint. Default: `websecure` when TLS is enabled, else `web`. |
-| `tls` | object | no | TLS config. |
-| `middlewares` | string array | no | Existing Traefik middleware names to attach. |
+| `tls.enabled` | boolean | no | Default: `true`. Set `false` for HTTP-only routes. |
 
-`tls` fields:
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `enabled` | boolean | no | Default: `true`. |
-| `certResolver` | string | no | Default server resolver, normally `letsencrypt`. |
-| `options` | string | no | Name of a Traefik TLS options profile configured on the server. |
-| `domains` | array | no | Explicit certificate domains/SANs. Usually omitted because Traefik can infer domains from the `Host(...)` rule. |
-
-TLS modes supported by the spec:
-
-| Mode | Route Config | Server Requirement |
-| --- | --- | --- |
-| HTTP only | `tls.enabled: false` | Traefik `web` entrypoint. |
-| ACME automatic certificates | `tls.enabled: true` plus `tls.certResolver` | A matching Traefik certificate resolver must exist in static config. |
-| Custom/preinstalled certificates | `tls.enabled: true` without `certResolver` | Certificates must be loaded through Traefik dynamic file config or TLS store. |
-
-Resolver names are server-local. `letsencrypt` is only a default convention, not a hardcoded requirement.
-
-Traefik ACME resolvers may be configured with:
-
-- HTTP challenge, usually using the `web` entrypoint on port `80`;
-- TLS challenge on port `443`;
-- DNS challenge through a DNS provider, useful for wildcard certificates;
-- custom ACME CA server if needed.
-
-FastDeploy should validate that a referenced `tls.certResolver` exists in the server Traefik config before deploy.
+Custom entrypoints, certificate resolvers, TLS options profiles, explicit
+domains, and Traefik middlewares are advanced fields — see
+[Advanced Configuration](#advanced-configuration).
 
 ### `env`
 
@@ -682,6 +662,123 @@ Fields:
 | `required` | string array | no | Variables that must exist before deployment starts. |
 
 FastDeploy should fail before `docker compose up` if required values are missing.
+
+## Advanced Configuration
+
+These fields cover less common setups: migrating an existing deployment,
+running multiple TLS profiles, non-default Git auth, or scripting hooks around
+deploy. Most projects never need them.
+
+### `targets.<name>.app_dir`
+
+`app_dir` is intentionally not required and should not appear in normal
+generated configs. FastDeploy owns the server filesystem layout and computes
+the checkout path automatically:
+
+```text
+/var/lib/fast-deploy/apps/<app.name>/<target.name>
+```
+
+For example, `app.name: shop` and target `staging` defaults to:
+
+```text
+/var/lib/fast-deploy/apps/shop/staging
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `app_dir` | string | no | Advanced override for server checkout path. Normal configs should omit it. |
+
+The explicit `app_dir` field exists only for advanced migrations or unusual
+server layouts.
+
+### `source.subdir` and `source.auth`
+
+```yaml
+source:
+  type: git
+  repo: git@github.com:example/my-api.git
+  subdir: backend
+  auth:
+    method: server_ssh_key
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `subdir` | string | no | Relative path inside the repo where Compose files live. |
+| `auth` | object | no | Git authentication method used by the server. |
+
+`source.auth` fields:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `method` | enum | no | `none`, `server_ssh_key`, `ssh_agent_forwarding`, or `https_token`. Default: `server_ssh_key` for `git@`/`ssh://` remotes, otherwise `none`. |
+| `secret` | string | no | Server-side secret name for token-based auth. Example: `GIT_TOKEN`. |
+
+### `compose.profiles`, `compose.pull`, `compose.build`, `compose.remove_orphans`
+
+```yaml
+compose:
+  profiles:
+    - production
+  pull: missing
+  build: false
+  remove_orphans: true
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `profiles` | string array | no | Compose profiles to enable. |
+| `pull` | enum | no | Image pull policy for deploy flow: `missing`, `always`, or `never`. Default: `missing`. |
+| `build` | boolean | no | Whether deployment may run `docker compose build`. Default: `false`. |
+| `remove_orphans` | boolean | no | Whether to pass `--remove-orphans` to `up`. Default: `true`. |
+
+### `routes[].entrypoint`, `routes[].middlewares`, and `tls` options
+
+```yaml
+routes:
+  - host: api.example.com
+    service: backend
+    port: 8080
+    entrypoint: websecure
+    middlewares:
+      - strip-api-prefix
+    tls:
+      enabled: true
+      certResolver: letsencrypt
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `entrypoint` | string | no | Traefik entrypoint. Default: `websecure` when TLS is enabled, else `web`. |
+| `middlewares` | string array | no | Existing Traefik middleware names to attach. |
+
+`tls` fields beyond `enabled`:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `certResolver` | string | no | Default server resolver, normally `letsencrypt`, used only while `enabled: true`. |
+| `options` | string | no | Name of a Traefik TLS options profile configured on the server. |
+| `domains` | array | no | Explicit certificate domains/SANs. Usually omitted because Traefik can infer domains from the `Host(...)` rule. |
+
+TLS modes supported by the spec:
+
+| Mode | Route Config | Server Requirement |
+| --- | --- | --- |
+| HTTP only | `tls.enabled: false` | Traefik `web` entrypoint. |
+| ACME automatic certificates | `tls.enabled: true` plus `tls.certResolver` | A matching Traefik certificate resolver must exist in static config. |
+| Custom/preinstalled certificates | `tls.enabled: true` without `certResolver` | Certificates must be loaded through Traefik dynamic file config or TLS store. |
+
+Resolver names are server-local. `letsencrypt` is only a default convention, not a hardcoded requirement.
+
+Traefik ACME resolvers may be configured with:
+
+- HTTP challenge, usually using the `web` entrypoint on port `80`;
+- TLS challenge on port `443`;
+- DNS challenge through a DNS provider, useful for wildcard certificates;
+- custom ACME CA server if needed.
+
+FastDeploy should validate that a referenced `tls.certResolver` exists in the server Traefik config before deploy.
 
 ### `hooks`
 
@@ -770,7 +867,7 @@ FastDeploy handles routing and environment injection. Postgres remains a normal 
 
 ### `fd init`
 
-Purpose: initialize FastDeploy for the current project by creating or updating `fast-deploy.yaml`.
+Purpose: initialize FastDeploy for the current project by creating `fast-deploy.yaml`.
 
 This should be an interactive wizard by default, not a command that silently guesses everything.
 
@@ -786,7 +883,12 @@ Under the hood it should:
 8. Ask for domains and TLS preference.
 9. Write `fast-deploy.yaml`.
 
-If `fast-deploy.yaml` already exists, `fd init` should update it carefully and preserve unknown future-compatible fields when possible.
+`fd init` refuses to run if `fast-deploy.yaml` already exists in the current
+directory; it does not edit an existing config in place. To change an existing
+config, edit the file directly. Unknown fields are rejected with an error to
+catch typos early: the YAML parser runs in strict mode
+(`decoder.KnownFields(true)`), so a misspelled key such as `comose:` fails to
+load instead of being silently ignored.
 
 MVP also supports static frontend templates:
 
@@ -797,22 +899,23 @@ fd init -template vue
 ```
 
 Template init remains a guided project wizard for values FastDeploy cannot infer
-reliably, such as app name, target host, Git repo, and public domain. The
-template supplies the application runtime files:
+reliably, such as app name, target host, Git repo, and public domain. `fd init`
+always writes `fast-deploy.yaml` itself as the last wizard step; with
+`-template`, it additionally scaffolds these application runtime files:
 
 - `Dockerfile`;
 - `docker-compose.yml`;
 - `nginx.conf`;
 - `.dockerignore`;
 - `public/config.json`;
-- `fast-deploy-runtime-config.sh`;
-- `fast-deploy.yaml`.
+- `fast-deploy-runtime-config.sh`.
 
 The generated Compose service is named `web`, builds from the current project,
 does not publish host ports, and listens on internal port `80`. The generated
 FastDeploy config sets `compose.build: true`, `compose.pull: never`, and routes
-the public domain to `web:80`. Existing files are not overwritten. Static
-frontend templates include a runtime config contract: `/config.json` contains
+the public domain to `web:80`. If `fast-deploy.yaml` or any template file
+already exists, `fd init` fails before writing anything rather than
+overwriting it. Static frontend templates include a runtime config contract: `/config.json` contains
 `{"apiBaseUrl":"/api"}` by default, and the container entrypoint regenerates it
 from `API_BASE_URL` when the nginx container starts.
 

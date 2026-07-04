@@ -5,7 +5,7 @@
   "description": "Schema for fast-deploy.yaml draft MVP.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "app", "targets", "source", "compose"],
+  "required": ["version", "app", "targets", "source"],
   "properties": {
     "version": {
       "type": "string",
@@ -126,14 +126,15 @@
     "compose": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["files"],
       "properties": {
         "project": {
           "type": "string",
+          "description": "Optional. Defaults to <app.name>-<target> with dots replaced by dashes.",
           "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
         },
         "files": {
           "type": "array",
+          "description": "Optional. Defaults to the first of docker-compose.yml, docker-compose.yaml, compose.yml, compose.yaml found next to fast-deploy.yaml.",
           "minItems": 1,
           "items": {
             "type": "string",

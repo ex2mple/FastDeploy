@@ -8,11 +8,11 @@ import (
 	"io"
 	"strings"
 
-	"fastdeploy/internal/config"
-	"fastdeploy/internal/deploy"
-	"fastdeploy/internal/envstore"
-	"fastdeploy/internal/gitkey"
-	"fastdeploy/internal/version"
+	"github.com/ex2mple/FastDeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/deploy"
+	"github.com/ex2mple/FastDeploy/internal/envstore"
+	"github.com/ex2mple/FastDeploy/internal/gitkey"
+	"github.com/ex2mple/FastDeploy/internal/version"
 )
 
 const ProtocolVersion = 1

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	fdcompose "fastdeploy/internal/compose"
-	"fastdeploy/internal/config"
-	"fastdeploy/internal/gitssh"
+	fdcompose "github.com/ex2mple/FastDeploy/internal/compose"
+	"github.com/ex2mple/FastDeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/gitssh"
 )
 
 type CommandRunner interface {
@@ -264,10 +264,10 @@ func syncRepo(ctx context.Context, runner CommandRunner, root string, plan confi
 		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", "checkout", plan.Source.Ref); err != nil {
 			return fmt.Errorf("git checkout %s: %w", plan.Source.Ref, err)
 		}
-		args := gitArgs(plan, root, "pull", "--ff-only")
-		if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", args...); err != nil {
-			return fmt.Errorf("git pull: %w", err)
-		}
+	}
+	args := gitArgs(plan, root, "pull", "--ff-only")
+	if _, err := runner.Run(ctx, plan.Target.AppDir, nil, "git", args...); err != nil {
+		return fmt.Errorf("git pull: %w", err)
 	}
 	return nil
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/config"
 )
 
 func TestInitTemplateWritesFrontendScaffold(t *testing.T) {
@@ -65,12 +65,15 @@ func TestInitTemplateWritesFrontendScaffold(t *testing.T) {
 	for _, want := range []string{
 		"service: web",
 		"port: 80",
-		"pull: never",
-		"build: true",
-		"method: server_ssh_key",
+		"compose:\n  build: true\n  pull: never\n",
 	} {
 		if !strings.Contains(cfg, want) {
 			t.Fatalf("fast-deploy.yaml missing %q:\n%s", want, cfg)
+		}
+	}
+	for _, unwanted := range []string{"certResolver", "auth:", "env:", "remove_orphans", "project:", "ref:"} {
+		if strings.Contains(cfg, unwanted) {
+			t.Fatalf("fast-deploy.yaml unexpectedly contains %q:\n%s", unwanted, cfg)
 		}
 	}
 	if !strings.Contains(stdout.String(), "Wrote Dockerfile") {
@@ -98,14 +101,8 @@ func TestInitTemplateNormalizesAppName(t *testing.T) {
 	}
 
 	cfg := readText(t, filepath.Join(dir, "fast-deploy.yaml"))
-	for _, want := range []string{
-		"name: tesst-app",
-		"project: tesst-app-production",
-		"project: tesst-app",
-	} {
-		if !strings.Contains(cfg, want) {
-			t.Fatalf("fast-deploy.yaml missing %q:\n%s", want, cfg)
-		}
+	if !strings.Contains(cfg, "name: tesst-app") {
+		t.Fatalf("fast-deploy.yaml missing %q:\n%s", "name: tesst-app", cfg)
 	}
 	if strings.Contains(cfg, "Tesst App") {
 		t.Fatalf("fast-deploy.yaml contains raw app name:\n%s", cfg)

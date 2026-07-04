@@ -2,13 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
-	"fastdeploy/internal/ssh"
+	"github.com/ex2mple/FastDeploy/internal/ssh"
 )
 
 func TestAskPassHelperPrintsPasswordAndExits(t *testing.T) {
@@ -156,6 +158,143 @@ func TestServerInitWizardNoProjectPrintsInitHint(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "fd init") {
 		t.Fatalf("stdout missing init hint: %q", stdout.String())
+	}
+}
+
+func TestServerInitWizardDefaultsUserToRoot(t *testing.T) {
+	chdir(t, t.TempDir())
+
+	var captured ssh.Options
+	restoreInstall := runInstall
+	runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool, trace io.Writer) (string, error) {
+		captured = options
+		return "", nil
+	}
+	defer func() { runInstall = restoreInstall }()
+
+	// Answers: ssh user (blank -> root), port, use password? (n), install key?
+	// (n), acme email.
+	stdin := strings.NewReader(strings.Join([]string{"", "", "n", "n", ""}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "init", "203.0.113.10"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if captured.User != "root" {
+		t.Fatalf("user = %q, want root when left blank", captured.User)
+	}
+}
+
+func TestServerInitWizardKeepsExplicitUserInHost(t *testing.T) {
+	chdir(t, t.TempDir())
+
+	var captured ssh.Options
+	restoreInstall := runInstall
+	runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool, trace io.Writer) (string, error) {
+		captured = options
+		return "", nil
+	}
+	defer func() { runInstall = restoreInstall }()
+
+	// host already carries deploy@ — the wizard must not ask for a user or
+	// override it with root.
+	stdin := strings.NewReader(strings.Join([]string{"", "n", "n", ""}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "init", "deploy@203.0.113.10"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+	if captured.User != "" || captured.Host != "deploy@203.0.113.10" {
+		t.Fatalf("options = %#v, want untouched deploy@203.0.113.10", captured)
+	}
+}
+
+func TestServerInitWizardOffersHostKeyRemovalAndRetries(t *testing.T) {
+	chdir(t, t.TempDir())
+
+	var installCalls []ssh.Options
+	restoreInstall := runInstall
+	runInstall = func(options ssh.Options, agentBinary, acmeEmail string, setupSSHKey bool, trace io.Writer) (string, error) {
+		installCalls = append(installCalls, options)
+		if len(installCalls) == 1 {
+			return "", &ssh.HostKeyChangedError{
+				Host:        "fresh-host",
+				Fingerprint: "SHA256:j+sZs2PC8LRArO6Y21W0tminsP+mz6o7jZSQOeShLlE",
+			}
+		}
+		return "", nil
+	}
+	defer func() { runInstall = restoreInstall }()
+
+	var forgotten []string
+	restoreForget := forgetHostKey
+	forgetHostKey = func(host string, port int) error {
+		forgotten = append(forgotten, fmt.Sprintf("%s:%d", host, port))
+		return nil
+	}
+	defer func() { forgetHostKey = restoreForget }()
+
+	// Answers: ssh user, port, use password? (n), install key? (n), acme email,
+	// remove old host key and reconnect? (y).
+	stdin := strings.NewReader(strings.Join([]string{"", "", "n", "n", "", "y"}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "init", "fresh-host"}, stdin, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("Main() code = %d, stderr = %q", code, stderr.String())
+	}
+
+	if len(installCalls) != 2 {
+		t.Fatalf("install attempts = %d, want 2 (initial + retry)", len(installCalls))
+	}
+	if installCalls[0].AcceptNewHostKey {
+		t.Fatalf("first attempt must use strict host key checking")
+	}
+	if !installCalls[1].AcceptNewHostKey {
+		t.Fatalf("retry must accept the new host key: %#v", installCalls[1])
+	}
+	if !reflect.DeepEqual(forgotten, []string{"fresh-host:0"}) {
+		t.Fatalf("forgotten hosts = %#v, want [fresh-host:0]", forgotten)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "SHA256:j+sZs2PC8LRArO6Y21W0tminsP+mz6o7jZSQOeShLlE") {
+		t.Fatalf("stdout should show the new fingerprint: %q", out)
+	}
+}
+
+func TestServerInitWizardDeclinedHostKeyRemovalFails(t *testing.T) {
+	chdir(t, t.TempDir())
+
+	installCalls := 0
+	restoreInstall := runInstall
+	runInstall = func(ssh.Options, string, string, bool, io.Writer) (string, error) {
+		installCalls++
+		return "", &ssh.HostKeyChangedError{Host: "fresh-host"}
+	}
+	defer func() { runInstall = restoreInstall }()
+
+	forgetCalls := 0
+	restoreForget := forgetHostKey
+	forgetHostKey = func(string, int) error {
+		forgetCalls++
+		return nil
+	}
+	defer func() { forgetHostKey = restoreForget }()
+
+	// Same answers, but decline the removal (blank -> default No).
+	stdin := strings.NewReader(strings.Join([]string{"", "", "n", "n", "", ""}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{"server", "init", "fresh-host"}, stdin, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("Main() should fail when removal is declined")
+	}
+	if installCalls != 1 {
+		t.Fatalf("install attempts = %d, want 1 (no retry)", installCalls)
+	}
+	if forgetCalls != 0 {
+		t.Fatalf("known_hosts must not be touched on decline")
+	}
+	if !strings.Contains(stderr.String(), "ssh-keygen -R fresh-host") {
+		t.Fatalf("error should include the manual command: %q", stderr.String())
 	}
 }
 

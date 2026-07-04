@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -84,6 +85,34 @@ func TestChunkBase64WrapsLines(t *testing.T) {
 func TestSanitizeKeyName(t *testing.T) {
 	if got := sanitizeKeyName("root@example.com:2222"); got != "root_example.com_2222" {
 		t.Fatalf("sanitizeKeyName() = %q", got)
+	}
+}
+
+func TestDimWriterPrefixesEachLine(t *testing.T) {
+	var buf bytes.Buffer
+	w := dimWriter{w: &buf, dim: func(s string) string { return s }}
+	n, err := w.Write([]byte("line one\nline two\n"))
+	if err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if n != len("line one\nline two\n") {
+		t.Fatalf("Write() n = %d, want %d", n, len("line one\nline two\n"))
+	}
+	if got, want := buf.String(), "  │ line one\n  │ line two\n"; got != want {
+		t.Fatalf("dimWriter output = %q, want %q", got, want)
+	}
+}
+
+func TestDimWriterWithDisabledStylerStaysPlain(t *testing.T) {
+	// A disabled styler's dim is the identity function, so the prefixed output
+	// must carry no ANSI escape codes.
+	var buf bytes.Buffer
+	w := dimWriter{w: &buf, dim: func(s string) string { return s }}
+	if _, err := w.Write([]byte("apt-get output\n")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if strings.Contains(buf.String(), "\x1b[") {
+		t.Fatalf("expected no ANSI codes, got %q", buf.String())
 	}
 }
 

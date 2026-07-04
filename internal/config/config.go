@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,25 @@ var (
 	namePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 	secretPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
+
+// nameHint explains namePattern in human terms, for use in error messages.
+const nameHint = "may contain lowercase letters, digits, '.', '_' and '-', must start with a letter or digit, max 63 chars"
+
+// secretKeyHint explains secretPattern in human terms, for use in error messages.
+const secretKeyHint = "letters, digits and '_', starting with a letter or '_'"
+
+// DefaultComposeFilenames are probed in order when compose.files is omitted.
+var DefaultComposeFilenames = []string{"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
+
+// DetectComposeFile returns the first default Compose filename that exists in dir.
+func DetectComposeFile(dir string) (string, bool) {
+	for _, name := range DefaultComposeFilenames {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() {
+			return name, true
+		}
+	}
+	return "", false
+}
 
 type Config struct {
 	Version string            `yaml:"version"`
@@ -167,6 +187,9 @@ func LoadProject(path string) (*Config, error) {
 
 	data, err := os.ReadFile(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("no %s found in this directory — run `fd init` to create one", filepath.Base(path))
+		}
 		return nil, err
 	}
 
@@ -178,6 +201,13 @@ func LoadProject(path string) (*Config, error) {
 	}
 
 	cfg.baseDir = filepath.Dir(path)
+	if len(cfg.Compose.Files) == 0 {
+		if name, ok := DetectComposeFile(cfg.baseDir); ok {
+			cfg.Compose.Files = []string{name}
+		} else {
+			return nil, fmt.Errorf("no Docker Compose file found next to %s — create docker-compose.yml or list your files under compose.files", path)
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -189,10 +219,10 @@ func LoadProject(path string) (*Config, error) {
 
 func (c *Config) Validate() error {
 	if c.Version != "1" {
-		return fmt.Errorf("version must be \"1\"")
+		return fmt.Errorf("unsupported config version %q — set: version: \"1\"", c.Version)
 	}
 	if !namePattern.MatchString(c.App.Name) {
-		return fmt.Errorf("app.name must match %s", namePattern.String())
+		return fmt.Errorf("app.name %q is invalid: %s (example: my-api)", c.App.Name, nameHint)
 	}
 	if len(c.Targets) == 0 {
 		return fmt.Errorf("at least one target is required")
@@ -212,10 +242,10 @@ func (c *Config) Validate() error {
 
 	for name, target := range c.Targets {
 		if !namePattern.MatchString(name) {
-			return fmt.Errorf("target name %q must match %s", name, namePattern.String())
+			return fmt.Errorf("target name %q is invalid: %s", name, nameHint)
 		}
 		if target.Host == "" {
-			return fmt.Errorf("targets.%s.host is required", name)
+			return fmt.Errorf("targets.%s.host is required — the SSH destination of your server, e.g. root@203.0.113.10 or an ~/.ssh/config alias", name)
 		}
 		if target.Port != 0 && (target.Port < 1 || target.Port > 65535) {
 			return fmt.Errorf("targets.%s.port must be between 1 and 65535", name)
@@ -270,7 +300,7 @@ func (c *Config) Plan(targetName string) (Plan, error) {
 
 	compose := mergeCompose(c.Compose, target.Compose)
 	if compose.Project == "" {
-		compose.Project = c.App.Name
+		compose.Project = composeProjectDefault(c.App.Name, targetName)
 	}
 	if compose.Pull == "" {
 		compose.Pull = DefaultPullPolicy
@@ -339,6 +369,14 @@ func (c *Config) Plan(targetName string) (Plan, error) {
 	}, nil
 }
 
+// composeProjectDefault builds the default Compose project name for a target.
+// app.name and target names may contain dots (namePattern allows them), but
+// Docker Compose project names must match ^[a-z0-9][a-z0-9_-]*$, so dots are
+// replaced with dashes.
+func composeProjectDefault(appName, targetName string) string {
+	return strings.ReplaceAll(appName, ".", "-") + "-" + strings.ReplaceAll(targetName, ".", "-")
+}
+
 func (c *Config) TargetNames() []string {
 	names := make([]string, 0, len(c.Targets))
 	for name := range c.Targets {
@@ -382,7 +420,7 @@ func validateSource(source Source, path string) error {
 		return fmt.Errorf("%s.auth.method is invalid", path)
 	}
 	if source.Auth.Secret != "" && !secretPattern.MatchString(source.Auth.Secret) {
-		return fmt.Errorf("%s.auth.secret must match %s", path, secretPattern.String())
+		return fmt.Errorf("%s.auth.secret %q is invalid: secret names use %s", path, source.Auth.Secret, secretKeyHint)
 	}
 	return nil
 }
@@ -403,7 +441,7 @@ func validateSourceSubdir(subdir, path string) error {
 
 func validateCompose(compose Compose, path string, filesRequired bool) error {
 	if compose.Project != "" && !namePattern.MatchString(compose.Project) {
-		return fmt.Errorf("%s.project must match %s", path, namePattern.String())
+		return fmt.Errorf("%s.project %q is invalid: %s", path, compose.Project, nameHint)
 	}
 	if filesRequired && len(compose.Files) == 0 {
 		return fmt.Errorf("%s.files must contain at least one file", path)
@@ -414,7 +452,7 @@ func validateCompose(compose Compose, path string, filesRequired bool) error {
 		}
 	}
 	if compose.Pull != "" && compose.Pull != "missing" && compose.Pull != "always" && compose.Pull != "never" {
-		return fmt.Errorf("%s.pull is invalid", path)
+		return fmt.Errorf("%s.pull %q is invalid — use one of: missing, always, never", path, compose.Pull)
 	}
 	return nil
 }
@@ -422,7 +460,7 @@ func validateCompose(compose Compose, path string, filesRequired bool) error {
 func validateEnv(env Env, path string) error {
 	for i, key := range env.Required {
 		if !secretPattern.MatchString(key) {
-			return fmt.Errorf("%s.required[%d] must match %s", path, i, secretPattern.String())
+			return fmt.Errorf("%s.required[%d] %q is invalid: env keys use %s (example: DATABASE_URL)", path, i, key, secretKeyHint)
 		}
 	}
 	return nil
@@ -434,7 +472,7 @@ func validateRoutes(routes []Route, path string) error {
 		routePath := fmt.Sprintf("%s[%d]", path, i)
 		if route.Name != "" {
 			if !namePattern.MatchString(route.Name) {
-				return fmt.Errorf("%s.name must match %s", routePath, namePattern.String())
+				return fmt.Errorf("%s.name %q is invalid: %s", routePath, route.Name, nameHint)
 			}
 			if _, ok := seen[route.Name]; ok {
 				return fmt.Errorf("%s.name %q is duplicated", routePath, route.Name)

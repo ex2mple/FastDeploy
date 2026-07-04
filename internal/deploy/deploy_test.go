@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"fastdeploy/internal/config"
+	"github.com/ex2mple/FastDeploy/internal/config"
 )
 
 type call struct {
@@ -123,7 +123,7 @@ func TestSyncRepoUsesServerSSHKeyForCloneFetchAndPull(t *testing.T) {
 	if err := syncRepo(context.Background(), cloneRunner, dir, clonePlan); err != nil {
 		t.Fatalf("syncRepo() clone error = %v", err)
 	}
-	if len(cloneRunner.calls) != 1 {
+	if len(cloneRunner.calls) != 2 {
 		t.Fatalf("clone calls = %#v", cloneRunner.calls)
 	}
 	cloneCommand := cloneRunner.calls[0].Name + " " + strings.Join(cloneRunner.calls[0].Args, " ")
@@ -135,6 +135,17 @@ func TestSyncRepoUsesServerSSHKeyForCloneFetchAndPull(t *testing.T) {
 	} {
 		if !strings.Contains(cloneCommand, want) {
 			t.Fatalf("clone command missing %q: %s", want, cloneCommand)
+		}
+	}
+	pullAfterCloneCommand := cloneRunner.calls[1].Name + " " + strings.Join(cloneRunner.calls[1].Args, " ")
+	for _, want := range []string{
+		"git -c core.sshCommand=ssh -i '" + keyPath + "'",
+		"StrictHostKeyChecking=accept-new",
+		"UserKnownHostsFile='" + knownHostsPath + "'",
+		"pull --ff-only",
+	} {
+		if !strings.Contains(pullAfterCloneCommand, want) {
+			t.Fatalf("pull-after-clone command missing %q: %s", want, pullAfterCloneCommand)
 		}
 	}
 
@@ -169,6 +180,31 @@ func TestSyncRepoUsesServerSSHKeyForCloneFetchAndPull(t *testing.T) {
 	}
 	if !strings.Contains(gotCommands[2], "pull --ff-only") {
 		t.Fatalf("pull command = %s", gotCommands[2])
+	}
+}
+
+func TestSyncRepoPullsOnUpdateWithoutRef(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "checkout")
+	writeFile(t, filepath.Join(appDir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	plan := testPlan(appDir)
+	plan.Source.Ref = ""
+
+	runner := &fakeRunner{}
+	if err := syncRepo(context.Background(), runner, dir, plan); err != nil {
+		t.Fatalf("syncRepo() error = %v", err)
+	}
+
+	gotCommands := make([]string, 0, len(runner.calls))
+	for _, c := range runner.calls {
+		gotCommands = append(gotCommands, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	wantCommands := []string{
+		"git fetch --all --prune",
+		"git pull --ff-only",
+	}
+	if !reflect.DeepEqual(gotCommands, wantCommands) {
+		t.Fatalf("commands = %#v, want %#v", gotCommands, wantCommands)
 	}
 }
 
