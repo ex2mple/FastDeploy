@@ -2,7 +2,9 @@
 
 **English** · [Русский](fast-deploy-yaml.ru.md)
 
-Status: draft MVP.
+Status: describes FastDeploy v0.1.x. Fields and commands documented here exist
+in the released code; everything else lives under
+[Future Extensions](#future-extensions).
 
 This document defines the first stable contract between a project repository, the local `fd` CLI, and the server-side FastDeploy agent.
 
@@ -111,7 +113,7 @@ A server is a VPS or machine. A target is a named deployment environment for one
 
 One server can host many targets from one or many projects. For example, `production`, `staging`, and `dev` may all point to the same prepared VPS if their domains, Compose project names, and app directories are distinct.
 
-`fd server init <host-or-server>` is the recommended interactive server setup flow. It should ask the user the necessary questions, then run the lower-level setup steps automatically.
+`fd server init <host-or-server>` is the recommended interactive server setup flow. It asks the user the necessary questions, then runs the lower-level setup steps automatically.
 
 `fd server install <host>` prepares a VPS once:
 
@@ -161,7 +163,7 @@ If the server is already prepared, `fd server init` is not required for every pr
 
 FastDeploy does not store VPS passwords in `fast-deploy.yaml`.
 
-The local CLI should use the user's normal OpenSSH environment first:
+The local CLI uses the user's normal OpenSSH environment first:
 
 - `~/.ssh/config` host aliases;
 - SSH agent identities;
@@ -184,10 +186,10 @@ Rules:
 - SSH key auth is the preferred path.
 - Password auth must be supported through an interactive prompt for first-time VPS access.
 - Passwords must never be written to project files, local config, logs, or server state.
-- `--setup-ssh-key` should upload a public key into the remote user's `~/.ssh/authorized_keys` so future commands can use key auth.
+- `--setup-ssh-key` uploads a public key into the remote user's `~/.ssh/authorized_keys` so future commands can use key auth.
 - If no key is specified, `--setup-ssh-key` may generate a FastDeploy-managed local key under the user's home directory, for example `~/.fast-deploy/keys/<target-or-host>_ed25519`.
 - `fd server install` may require root or sudo privileges because it installs Docker, Traefik, directories, and system services.
-- Non-root deploy users are preferred after bootstrap. The install flow should be able to prepare a deploy user with the required Docker permissions.
+- Non-root deploy users are preferred after bootstrap; preparing one (with the required Docker permissions) is currently a manual step.
 - `targets.<name>.host` may be an OpenSSH alias. This keeps local usernames, ports, jump hosts, and identity files outside the shared project config.
 
 Example local SSH config:
@@ -213,18 +215,18 @@ First-time password setup flow through the recommended wizard:
 fd server init root@203.0.113.10
 ```
 
-The wizard should ask:
+The wizard asks:
 
 - server host or SSH alias;
 - SSH username when not included in the host;
 - SSH port when not `22`;
 - whether to connect with an existing SSH key, SSH agent, or password;
 - whether to install an SSH public key for future passwordless access;
-- whether to install/update Docker, Compose, Traefik, and the FastDeploy agent;
-- whether to create/show/test a Git deploy key for the app;
-- which Traefik TLS resolver strategy to use initially.
+- an email for Let's Encrypt certificate registration (blank to skip).
 
-If the command is run inside a project, it may offer to use or update one of the project's targets, but this must be explicit. Server initialization should not silently create a target named after the server setup argument.
+It then installs or updates Docker, Compose, Traefik (with the `letsencrypt`
+resolver), and the FastDeploy agent. Server initialization never silently
+creates or modifies targets in the project config.
 
 Equivalent low-level password setup flow:
 
@@ -247,14 +249,13 @@ If the user does not pass `--setup-ssh-key`, password auth is only used for that
 
 Git access is separate from local SSH access. The VPS must be able to fetch the repository during deploy.
 
-Supported MVP methods:
+Supported methods:
 
 | Method | Description | Good For |
 | --- | --- | --- |
 | `none` | Public repository or already accessible remote. | Public repos. |
-| `server_ssh_key` | FastDeploy creates or uses a deploy key on the VPS. User adds the public key to GitHub/GitLab/etc. | Private repos, recommended MVP default. |
+| `server_ssh_key` | FastDeploy creates or uses a deploy key on the VPS. User adds the public key to GitHub/GitLab/etc. | Private repos, recommended default. |
 | `ssh_agent_forwarding` | Local SSH agent is forwarded during deploy and Git uses the caller's key. | Quick setup, less durable automation. |
-| `https_token` | Git HTTPS token is stored in the server secret store. | Hosts where deploy keys are inconvenient. |
 
 Recommended private repo flow:
 
@@ -270,14 +271,6 @@ fd deploy production
 
 For `server_ssh_key`, the private key lives on the VPS under FastDeploy-managed permissions and is never committed to the repository.
 
-For `https_token`, the token is uploaded with a secret command and referenced by name:
-
-```bash
-fd secret set production GIT_TOKEN
-```
-
-The token value must not be written into `fast-deploy.yaml`.
-
 ## Server Runtime
 
 `fd server install` prepares the VPS:
@@ -290,7 +283,7 @@ The token value must not be written into `fast-deploy.yaml`.
 - persistent state directory;
 - per-project secret/env storage.
 
-It should also configure the baseline Traefik TLS strategy for the server. Per-route config in `fast-deploy.yaml` can then reference a resolver by name.
+It also configures the baseline Traefik TLS strategy for the server. Per-route config in `fast-deploy.yaml` can then reference a resolver by name.
 
 Recommended server layout:
 
@@ -422,7 +415,6 @@ source: {}
 compose: {}
 routes: []
 env: {}
-hooks: {}
 ```
 
 Required top-level fields:
@@ -668,8 +660,8 @@ FastDeploy should fail before `docker compose up` if required values are missing
 ## Advanced Configuration
 
 These fields cover less common setups: migrating an existing deployment,
-running multiple TLS profiles, non-default Git auth, or scripting hooks around
-deploy. Most projects never need them.
+running multiple TLS profiles, or non-default Git auth. Most projects never
+need them.
 
 ### `targets.<name>.app_dir`
 
@@ -714,7 +706,7 @@ source:
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `method` | enum | no | `none`, `server_ssh_key`, `ssh_agent_forwarding`, or `https_token`. Default: `server_ssh_key` for `git@`/`ssh://` remotes, otherwise `none`. |
+| `method` | enum | no | `none`, `server_ssh_key`, or `ssh_agent_forwarding`. Default: `server_ssh_key` for `git@`/`ssh://` remotes, otherwise `none`. (`https_token` is accepted by validation but not functional yet — see Future Extensions.) |
 | `secret` | string | no | Server-side secret name for token-based auth. Example: `GIT_TOKEN`. |
 
 ### `compose.profiles`, `compose.pull`, `compose.build`, `compose.remove_orphans`
@@ -780,28 +772,9 @@ Traefik ACME resolvers may be configured with:
 - DNS challenge through a DNS provider, useful for wildcard certificates;
 - custom ACME CA server if needed.
 
-FastDeploy should validate that a referenced `tls.certResolver` exists in the server Traefik config before deploy.
-
-### `hooks`
-
-Hooks are server-side commands executed from the checked-out project directory.
-
-```yaml
-hooks:
-  preDeploy:
-    - docker compose run --rm backend npm run migrate
-  postDeploy:
-    - docker compose ps
-```
-
-MVP may implement hooks later. The spec reserves the field now to avoid naming churn.
-
-Fields:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `preDeploy` | string array | Commands before `up -d`. |
-| `postDeploy` | string array | Commands after successful `up -d`. |
+`fd server init` configures the `letsencrypt` resolver; a `tls.certResolver`
+value referencing any other resolver is applied as-is and is not checked
+against the server's Traefik config, so a typo means no certificate is issued.
 
 ## Example: Web App with Postgres
 
@@ -871,9 +844,9 @@ FastDeploy handles routing and environment injection. Postgres remains a normal 
 
 Purpose: initialize FastDeploy for the current project by creating `fast-deploy.yaml`.
 
-This should be an interactive wizard by default, not a command that silently guesses everything.
+This is an interactive wizard by default, not a command that silently guesses everything.
 
-Under the hood it should:
+Under the hood it:
 
 1. Detect existing Compose files such as `docker-compose.yml`, `compose.yml`, or `compose.yaml`.
 2. Ask for the app name, defaulting to the current directory name.
@@ -1017,15 +990,14 @@ only sees values that the app fetches, such as `/config.json`.
 
 Purpose: explain the current local FastDeploy project.
 
-It should print:
+It prints:
 
 - app name;
 - available targets;
 - source repo/ref;
 - Compose files;
 - configured routes;
-- env profile;
-- next useful commands.
+- env profile.
 
 `fd info` must not contact the server. It is local project information.
 
@@ -1035,7 +1007,7 @@ Purpose: prepare a VPS/server through a guided wizard.
 
 This is the recommended user-facing command for first-time setup. It wraps the lower-level server and Git setup commands.
 
-Under the hood it should:
+Under the hood it:
 
 1. Resolve `<host-or-server>` as a raw SSH host, OpenSSH alias, or saved FastDeploy server profile.
 2. Ask how to authenticate to SSH: existing key/agent or password.
@@ -1054,22 +1026,16 @@ The user should not need to remember `server install`, `server git-key create`, 
 
 Purpose: show FastDeploy runtime information for a selected VPS/server.
 
-It should connect to the server and print:
+It connects to the server and prints:
 
-- server hostname/IP;
 - FastDeploy agent version;
-- Docker and Compose status;
-- Traefik status;
-- configured certificate resolvers;
-- proxy network status;
-- managed apps count;
-- warnings and recommended fixes.
+- Traefik container status.
 
 ### `fd help`, `fd help <command>`, `fd server help`
 
 Purpose: make the CLI self-describing.
 
-Help output should include:
+Help output includes:
 
 - short command description;
 - common examples;
@@ -1085,7 +1051,7 @@ Purpose: prepare a VPS so it can run FastDeploy-managed apps.
 
 This is a lower-level command used by `fd server init`. It remains useful for automation and debugging. It does not deploy the current project by itself.
 
-Under the hood it should:
+Under the hood it:
 
 1. Connect to `<host>` over SSH.
 2. Authenticate with key auth, SSH agent, OpenSSH config, or `--ask-pass`.
@@ -1114,11 +1080,10 @@ Example:
 fd deploy production
 ```
 
-If the target argument is omitted: when the project defines exactly one target,
-use it; when it defines several, require the argument and list the available
-targets rather than guessing.
+If the target argument is omitted, `production` is assumed; projects whose
+targets use other names must pass the target name explicitly.
 
-Under the hood it should:
+Under the hood it:
 
 1. Load local `fast-deploy.yaml`.
 2. Resolve `targets.production`.
@@ -1166,15 +1131,14 @@ The CLI prompts for the value and must not echo or log it.
 
 ### `fd list <target>`
 
-Purpose: show FastDeploy-managed apps on the selected server.
-
-This is server-wide, not only the current project.
+Purpose: show the containers of the current app's Compose project on the
+selected target — the same view as `docker compose ps` for that project.
 
 ### `fd status <target>`
 
 Purpose: show the current project's deployment status on the selected target.
 
-It should include:
+It includes:
 
 - app name;
 - target name;
@@ -1189,9 +1153,9 @@ It should include:
 
 Purpose: show Docker Compose logs for the current project on the selected target.
 
-It should use the same compose project name and generated file stack as deploy.
+It uses the same compose project name and generated file stack as deploy.
 
-### `fd server git-key create/show/test`
+### `fd server git-key create/show` and `fd server git-test`
 
 Purpose: manage Git access for private repositories from the server.
 
@@ -1285,9 +1249,7 @@ Traefik config are available):
 - missing Compose files at the resolved `subdir`/paths;
 - routes pointing to unknown Compose services (service discovery needs the
   checked-out Compose files);
-- unavailable Git authentication configuration;
-- referenced TLS resolvers not configured in the server's Traefik static config;
-- public `ports:` in app Compose files, initially as a warning.
+- unavailable Git authentication configuration.
 
 A check that needs the application source or server state cannot be a local-only
 check, even though `fd` still does a structural local pass first.
@@ -1297,6 +1259,17 @@ check, even though `fd` still does a structural local pass first.
 Likely post-MVP additions:
 
 - rollback and release history;
+- deploy hooks (`hooks.preDeploy`/`hooks.postDeploy` commands around `up -d`;
+  the config parser already accepts the `hooks` field so adding them later
+  won't be a breaking change, but the commands are not executed yet);
+- Git access over HTTPS tokens (`source.auth.method: https_token` is accepted
+  by validation but not yet used during deploy);
+- validating `tls.certResolver` and public `ports:` against the server's
+  Traefik setup before deploy;
+- post-deploy route health checks;
+- smarter `fd deploy` target defaulting (use the only defined target instead
+  of assuming `production`);
+- a server-wide `fd list` across all managed apps;
 - encrypted Git-stored env through SOPS/age;
 - backup/restore commands for volumes;
 - web dashboard;
@@ -1304,4 +1277,4 @@ Likely post-MVP additions:
 - non-Git source modes;
 - registry-based image deployment;
 - multi-server targets;
-- GitHub Actions integration.
+- GitHub Actions and GitLab CI integration.

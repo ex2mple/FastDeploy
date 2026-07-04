@@ -1413,7 +1413,8 @@ compose files, routes and defaults. Read-only, does not connect anywhere.
 `,
 	"list": `fd list <target>
 
-Lists Docker Compose projects FastDeploy manages on the target server.
+Lists the containers of this app's Compose project on the target
+(docker compose ps for the current app and target).
 `,
 	"status": `fd status <target>
 
@@ -1488,7 +1489,7 @@ Commands:
   logs <target>        show recent container logs
   restart <target>     restart the app's containers
   stop <target>        stop the app's containers
-  list <target>        list managed compose projects on the server
+  list <target>        list this app's containers on the target
   env push|list        upload / inspect environment values for a target
   secret set           set a single secret value for a target
   server ...           server setup and info (see: fd server help)
