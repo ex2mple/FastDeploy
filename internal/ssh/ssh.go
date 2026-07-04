@@ -30,6 +30,11 @@ type Options struct {
 	// is reused across connections. It is held in memory only and never written
 	// to disk or logged.
 	Password string
+	// AcceptNewHostKey relaxes strict host key checking to accept-new, so ssh
+	// records an unknown host's key instead of failing in BatchMode. Set it only
+	// after the operator explicitly trusted the host — e.g. confirmed a host key
+	// change after a server reinstall.
+	AcceptNewHostKey bool
 }
 
 type Client struct {
@@ -67,12 +72,122 @@ func (c Client) Run(ctx context.Context, remoteArgs []string, stdin []byte) ([]b
 	}
 
 	if err := cmd.Run(); err != nil {
+		if changed := hostKeyChangedError(c.Options, stderr.String(), err); changed != nil {
+			return stdout.Bytes(), changed
+		}
+		if strings.Contains(stderr.String(), "Permission denied (") {
+			return stdout.Bytes(), &AuthFailedError{Dest: destination(c.Options), cause: err}
+		}
 		if stderr.Len() > 0 {
 			return stdout.Bytes(), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 		}
 		return stdout.Bytes(), err
 	}
 	return stdout.Bytes(), nil
+}
+
+// HostKeyChangedError reports that the server presented a different host key
+// than the one recorded in known_hosts. That is routine after a server
+// reinstall, but it is also the symptom of a man-in-the-middle attack, so fd
+// never removes the old key without an explicit operator decision.
+type HostKeyChangedError struct {
+	Host        string // bare host without user@, as recorded in known_hosts
+	Port        int
+	Fingerprint string // fingerprint of the new key ssh reported, if present
+	cause       error
+}
+
+func (e *HostKeyChangedError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "the host key for %s has changed since the last connection", e.Host)
+	if e.Fingerprint != "" {
+		fmt.Fprintf(&b, " (new key: %s)", e.Fingerprint)
+	}
+	fmt.Fprintf(&b, ". If the server was reinstalled this is expected: run `ssh-keygen -R %s` to remove the old key, then retry. "+
+		"If not, someone may be intercepting the connection — do not proceed.", knownHostsTarget(e.Host, e.Port))
+	return b.String()
+}
+
+func (e *HostKeyChangedError) Unwrap() error { return e.cause }
+
+// AuthFailedError reports that the server rejected every credential ssh
+// offered ("Permission denied"). The most common cause in practice is a wrong
+// SSH user — connecting as the local username to a fresh server that only has
+// root — so the message points there first.
+type AuthFailedError struct {
+	Dest  string // user@host the connection was attempted as
+	cause error
+}
+
+func (e *AuthFailedError) Error() string {
+	return fmt.Sprintf("the server rejected the SSH login for %s. "+
+		"Check the SSH user — fresh cloud servers usually accept only root — "+
+		"and that a matching key is installed on the server (or retry with a password).", e.Dest)
+}
+
+func (e *AuthFailedError) Unwrap() error { return e.cause }
+
+// hostKeyChangedError detects OpenSSH's host-key-mismatch failure in stderr
+// and converts it to a typed error. OpenSSH does not localize this message.
+func hostKeyChangedError(options Options, stderr string, cause error) *HostKeyChangedError {
+	if !strings.Contains(stderr, "REMOTE HOST IDENTIFICATION HAS CHANGED") {
+		return nil
+	}
+	changed := &HostKeyChangedError{
+		Host:  bareHost(options),
+		Port:  options.Port,
+		cause: cause,
+	}
+	// "The fingerprint for the ED25519 key sent by the remote host is\nSHA256:…."
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "SHA256:") {
+			changed.Fingerprint = strings.TrimSuffix(line, ".")
+			break
+		}
+	}
+	return changed
+}
+
+// bareHost strips a user@ prefix so the result matches known_hosts entries.
+func bareHost(options Options) string {
+	host := options.Host
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
+	}
+	return host
+}
+
+// knownHostsTarget is the key ssh files a host under in known_hosts: the bare
+// host for the default port, [host]:port otherwise. It is what ssh-keygen -R
+// expects.
+func knownHostsTarget(host string, port int) string {
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
+	}
+	if port > 0 && port != 22 {
+		return fmt.Sprintf("[%s]:%d", host, port)
+	}
+	return host
+}
+
+// keygenBinary is a package variable so tests can substitute a recording stub.
+var keygenBinary = "ssh-keygen"
+
+// ForgetHost removes the host's entry from the user's known_hosts via
+// ssh-keygen -R, which also handles hashed entries. Call it only after the
+// operator confirmed the key change is expected.
+func ForgetHost(host string, port int) error {
+	cmd := exec.Command(keygenBinary, "-R", knownHostsTarget(host, port))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if stderr.Len() > 0 {
+			return fmt.Errorf("remove old host key: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return fmt.Errorf("remove old host key: %w", err)
+	}
+	return nil
 }
 
 // askPassEnv returns the environment to run ssh with. When a password is
@@ -131,6 +246,9 @@ func BuildArgs(options Options, remoteArgs []string) ([]string, error) {
 	}
 	if !options.AskPass && options.Password == "" {
 		args = append(args, "-o", "BatchMode=yes")
+	}
+	if options.AcceptNewHostKey {
+		args = append(args, "-o", "StrictHostKeyChecking=accept-new")
 	}
 
 	args = append(args, destination(options))

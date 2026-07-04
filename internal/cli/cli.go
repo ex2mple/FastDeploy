@@ -263,10 +263,13 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	options.Host = host
 
 	if options.User == "" && !strings.Contains(host, "@") {
-		fmt.Fprintln(stdout, st.note("The Linux user to log in as; blank uses the default from your SSH config."))
-		user, err := promptOptional(reader, stdout, "SSH user (blank for your SSH config default)")
+		fmt.Fprintln(stdout, st.note("The Linux user to log in as; fresh servers usually accept only root."))
+		user, err := promptOptional(reader, stdout, "SSH user (blank for root)")
 		if err != nil {
 			return err
+		}
+		if user == "" {
+			user = "root"
 		}
 		options.User = user
 	}
@@ -318,6 +321,15 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	fmt.Fprintln(stdout, st.note("Installs Docker (runs your app in containers), Traefik (routes web traffic and issues HTTPS certificates)"))
 	fmt.Fprintln(stdout, st.note("and the FastDeploy agent. Takes a few minutes on a fresh server."))
 	output, err := runInstall(options, agentBinary, acmeEmail, setupSSHKey, stdout)
+	var hostKeyChanged *ssh.HostKeyChangedError
+	if errors.As(err, &hostKeyChanged) {
+		writeInstallOutput(stdout, output)
+		options.AcceptNewHostKey, err = wizardHandleHostKeyChange(reader, stdout, hostKeyChanged)
+		if err != nil {
+			return err
+		}
+		output, err = runInstall(options, agentBinary, acmeEmail, setupSSHKey, stdout)
+	}
 	writeInstallOutput(stdout, output)
 	if err != nil {
 		return err
@@ -330,6 +342,37 @@ func runServerInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		return nil
 	}
 	return wizardProjectFollowUp(reader, stdout, cfg, options)
+}
+
+// forgetHostKey removes a stale known_hosts entry. It is a package variable so
+// wizard tests can observe the removal without touching the user's known_hosts.
+var forgetHostKey = ssh.ForgetHost
+
+// wizardHandleHostKeyChange explains a host key mismatch (typical after a
+// server reinstall, but also the symptom of an intercepted connection) and asks
+// the operator whether to drop the old key and reconnect. It returns true when
+// the retry may trust the server's new key; declining keeps the mismatch error
+// so the wizard fails safely.
+func wizardHandleHostKeyChange(reader *bufio.Reader, stdout io.Writer, changed *ssh.HostKeyChangedError) (bool, error) {
+	st := newStyler(stdout)
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, st.fail(fmt.Sprintf("The server at %s presented a different host key than the one saved in known_hosts.", changed.Host)))
+	fmt.Fprintln(stdout, st.note("If you reinstalled or replaced the server, this is expected and safe to fix."))
+	fmt.Fprintln(stdout, st.note("If you did not, someone may be intercepting the connection — answer No and investigate."))
+	if changed.Fingerprint != "" {
+		fmt.Fprintln(stdout, st.note("New host key fingerprint: "+changed.Fingerprint))
+	}
+	removeOld, err := promptYesNo(reader, stdout, "Remove the old key and reconnect?", false)
+	if err != nil {
+		return false, err
+	}
+	if !removeOld {
+		return false, changed
+	}
+	if err := forgetHostKey(changed.Host, changed.Port); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // wizardProjectFollowUp runs the in-project portion of the wizard: it notes
