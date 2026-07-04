@@ -47,21 +47,22 @@ func newCollapsingWriter(out io.Writer) *collapsingWriter {
 	if cols, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && cols > 20 {
 		width = cols
 	}
+	st := newStyler(out)
 	return &collapsingWriter{
 		out:     out,
-		st:      newStyler(out),
-		enabled: stylingEnabled(out),
+		st:      st,
+		enabled: st.enabled,
 		width:   width,
 	}
 }
 
 func (w *collapsingWriter) Write(p []byte) (int, error) {
-	w.raw.Write(p)
 	if !w.enabled {
 		return w.out.Write(p)
 	}
+	w.raw.Write(p)
 	for _, b := range p {
-		if b == '\n' {
+		if b == '\n' || b == '\r' {
 			w.handleLine(w.line.String())
 			w.line.Reset()
 			continue
@@ -72,15 +73,14 @@ func (w *collapsingWriter) Write(p []byte) (int, error) {
 }
 
 func (w *collapsingWriter) handleLine(line string) {
-	line = strings.TrimSuffix(line, "\r")
 	if strings.TrimSpace(line) == "" {
 		return
 	}
 	if isAgentPhaseLine(line) {
 		w.clearTransient()
-		// Wrap the entire step line together to avoid breaking the substring
-		stepped := w.st.wrap(ansiCyan+ansiBold, "==> "+line)
-		fmt.Fprintln(w.out, stepped)
+		// Keep "==>" and the phase text inside one style span so the step
+		// renders as a single unit.
+		fmt.Fprintln(w.out, w.st.wrap(ansiCyan+ansiBold, "==> "+line))
 		return
 	}
 	w.transient = true
@@ -95,13 +95,17 @@ func (w *collapsingWriter) clearTransient() {
 	w.transient = false
 }
 
-// finish clears the transient line and drops an unterminated trailing line.
-// Call once after the remote command returns, before printing the outcome.
+// finish flushes an unterminated trailing line and clears the transient
+// line. Call once after the remote command returns, before printing the
+// outcome.
 func (w *collapsingWriter) finish() {
 	if !w.enabled {
 		return
 	}
-	w.line.Reset()
+	if w.line.Len() > 0 {
+		w.handleLine(w.line.String())
+		w.line.Reset()
+	}
 	w.clearTransient()
 }
 

@@ -150,6 +150,34 @@ func TestCollapsingWriterReplayOnFailureNoopWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestCollapsingWriterFlushesTrailingPartialPhaseLine(t *testing.T) {
+	var buf bytes.Buffer
+	w := enabledWriter(&buf, 80)
+	if _, err := w.Write([]byte("deploy shop/production: complete")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	w.finish()
+	if !strings.Contains(buf.String(), "==> deploy shop/production: complete") {
+		t.Fatalf("trailing partial phase line was dropped: %q", buf.String())
+	}
+}
+
+func TestCollapsingWriterTreatsCarriageReturnAsLineBoundary(t *testing.T) {
+	var buf bytes.Buffer
+	w := enabledWriter(&buf, 80)
+	if _, err := w.Write([]byte("Downloading [>   ]\rDownloading [==> ]\rDownloading done\n")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	w.finish()
+	got := buf.String()
+	if !strings.Contains(got, ansiEraseLine+"\x1b[2m    Downloading [==> ]"+ansiReset) {
+		t.Fatalf("\\r-separated update not rendered as its own transient line: %q", got)
+	}
+	if strings.Contains(got, "Downloading done\n") {
+		t.Fatalf("transient line was committed with a newline: %q", got)
+	}
+}
+
 func TestIsAgentPhaseLine(t *testing.T) {
 	cases := map[string]bool{
 		"deploy shop/production: syncing repository":                                    true,
