@@ -89,6 +89,10 @@ routes:
     port: 3000
 ```
 
+`port` is the port your service listens on *inside* the container (for the
+nginx image that's `80`, for a typical Node app `3000`). Public traffic always
+enters through Traefik on 80/443 — this value only tells it where to forward.
+
 Everything else is a sane default: the Compose file is found automatically
 (`docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, or
 `compose.yaml`), HTTPS is issued through Let's Encrypt, and the Compose

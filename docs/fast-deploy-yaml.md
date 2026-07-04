@@ -1,5 +1,7 @@
 # `fast-deploy.yaml` Specification
 
+**English** · [Русский](fast-deploy-yaml.ru.md)
+
 Status: draft MVP.
 
 This document defines the first stable contract between a project repository, the local `fd` CLI, and the server-side FastDeploy agent.
@@ -447,20 +449,20 @@ live in [Advanced Configuration](#advanced-configuration) below.
 FastDeploy fills these in automatically. Only set them when the default is
 wrong for your project.
 
-| Field | Default | Source |
-| --- | --- | --- |
-| `compose.files` | Autodetected: first of `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml` next to `fast-deploy.yaml`. | `internal/config/config.go:36`, `config.go:204-210` |
-| `compose.project` | `<app.name>-<target>`, dots replaced with dashes. | `internal/config/config.go:302-304`, `config.go:372-378` |
-| `compose.pull` | `missing` | `internal/config/config.go:17`, `config.go:305-307` |
-| `compose.build` | `false` | `internal/config/config.go:308-311` |
-| `compose.remove_orphans` | `true` | `internal/config/config.go:312-315` |
-| `targets.<name>.port` | `22` | `internal/config/config.go:16`, `config.go:339-342` |
-| `routes[].tls.enabled` | `true` | `internal/config/config.go:574-578` |
-| `routes[].tls.certResolver` | `letsencrypt`, only while TLS is enabled. | `internal/config/config.go:18`, `config.go:577`, `config.go:586-588` |
-| `routes[].entrypoint` | `websecure` if TLS is enabled, else `web`. | `internal/config/config.go:551-558` |
-| `env.profile` | The target name, e.g. target `production` gives profile `production`. | `internal/config/config.go:326-328` |
-| `source.ref` | The repository's default branch. | `internal/deploy/deploy.go:249-268` (clone with no branch pinned, no checkout override when `ref` is empty, then `git pull`) |
-| `source.auth.method` | `server_ssh_key` for `git@`/`ssh://` remotes, otherwise `none`. | `internal/config/config.go:597-605` |
+| Field | Default |
+| --- | --- |
+| `compose.files` | Autodetected: first of `docker-compose.yml`, `docker-compose.yaml`, `compose.yml`, `compose.yaml` next to `fast-deploy.yaml`. |
+| `compose.project` | `<app.name>-<target>`, dots replaced with dashes. |
+| `compose.pull` | `missing` |
+| `compose.build` | `false` |
+| `compose.remove_orphans` | `true` |
+| `targets.<name>.port` | `22` |
+| `routes[].tls.enabled` | `true` |
+| `routes[].tls.certResolver` | `letsencrypt`, only while TLS is enabled. |
+| `routes[].entrypoint` | `websecure` if TLS is enabled, else `web`. |
+| `env.profile` | The target name, e.g. target `production` gives profile `production`. |
+| `source.ref` | The repository's default branch: clone with no branch pinned, then `git pull` on redeploy. |
+| `source.auth.method` | `server_ssh_key` for `git@`/`ssh://` remotes, otherwise `none`. |
 
 ### `version`
 

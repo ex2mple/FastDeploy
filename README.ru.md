@@ -91,6 +91,11 @@ routes:
     port: 3000
 ```
 
+`port` — это порт, который ваш сервис слушает *внутри* контейнера (у образа
+nginx это `80`, у типичного Node-приложения — `3000`). Публичный трафик всегда
+входит через Traefik на 80/443 — это значение лишь говорит ему, куда
+форвардить.
+
 Всё остальное — разумные значения по умолчанию: compose-файл находится
 автоматически (`docker-compose.yml`, `docker-compose.yaml`, `compose.yml`
 или `compose.yaml`), HTTPS выпускается через Let's Encrypt, а имя
@@ -148,5 +153,5 @@ bin/fd server install root@example.com --agent-binary bin/fastdeployd
 
 ## Документация
 
-- [Архитектура и спецификация `fast-deploy.yaml`](docs/fast-deploy-yaml.md)
+- [Архитектура и спецификация `fast-deploy.yaml`](docs/fast-deploy-yaml.ru.md) ([English](docs/fast-deploy-yaml.md))
 - [JSON Schema](schemas/fast-deploy.schema.json)
